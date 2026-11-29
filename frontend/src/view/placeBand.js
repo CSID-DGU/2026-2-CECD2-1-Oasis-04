@@ -159,7 +159,13 @@ function wayNumbers(bundle, kinds) {
   })
 }
 
-function wayRow(bundle) {
+/**
+ * 앞·다음 정류장 줄에 버스 번호를 적을지. 지금은 적지 않는다 (2026-11-22: 첫 화면에는 종류와 앞·다음 정류장만 둔다).
+ * 번호를 고르고 줄 세우는 코드는 남겨 두었다. 다시 적으려면 true 로 바꾼다
+ */
+export const WAY_NUMBERS = false
+
+function wayRow(bundle, withNumbers) {
   const kinds = [...new Set(bundle.map((g) => g.kind))]
   const oneKind = kinds.length === 1
   const ranked = [...bundle].sort(byPriority)
@@ -172,16 +178,17 @@ function wayRow(bundle) {
     ],
     right: next.name ?? END,
     rightMore: next.more,
-    // 번호는 다음 정류장 표지 왼쪽에 전부 들어갈 때만 보인다 (규칙 G: 일부만 보이지 않는다). 종점 줄에는 두지 않는다
-    choices: next.name ? [{ numbers: wayNumbers(bundle, kinds) }] : null,
+    // 번호를 적는 설정이면(WAY_NUMBERS) 다음 정류장 표지 왼쪽에 전부 들어갈 때만 보인다 (규칙 G: 일부만 보이지 않는다).
+    // 종점 줄에는 두지 않는다
+    choices: withNumbers && next.name ? [{ numbers: wayNumbers(bundle, kinds) }] : null,
     endLeft: !prev.name,
     endRight: !next.name,
   }
 }
 
-function busRows(place) {
+function busRows(place, wayNumbers) {
   const ways = wayGroups(place)
-  if (ways.some((g) => g.prev || g.next)) return wayBundles(ways).map(wayRow)
+  if (ways.some((g) => g.prev || g.next)) return wayBundles(ways).map((bundle) => wayRow(bundle, wayNumbers))
   // 앞·다음 정류장이 없으면 시안 그대로: 종류마다 한 줄 (왼쪽 종류, 오른쪽 번호)
   const groups = [...place.buses].sort(byKind)
   const room = BAND.MAX_ROWS
@@ -211,11 +218,14 @@ function busRows(place) {
   return rows
 }
 
-/** 장소 정보(8-5절) → 줄 목록. 그릴 수 없으면(정보 없음) null */
-export function bandRows(place) {
+/**
+ * 장소 정보(8-5절) → 줄 목록. 그릴 수 없으면(정보 없음) null
+ * wayNumbers: 앞·다음 정류장 줄에 버스 번호를 적을지 (기본은 WAY_NUMBERS = 적지 않는다)
+ */
+export function bandRows(place, { wayNumbers = WAY_NUMBERS } = {}) {
   const kind = placeKind(place)
   if (kind === 'SUBWAY') return subwayRows(place)
-  if (kind === 'BUS') return busRows(place)
+  if (kind === 'BUS') return busRows(place, wayNumbers)
   return null
 }
 
