@@ -28,6 +28,7 @@ import { ApiError } from '../apiError.js'
 import { legsFromSteps, startFromSteps, destinationPlace } from './routeLegs.js'
 import { runningRoutes } from './timedBus.js'
 import { providerOf, readRouteBackup } from '../../settings/routeBackup.js'
+import { kioskNow } from '../../settings/kioskClock.js'
 
 const MAX_ROUTES = 3
 const WALK_ONLY_M = 400 // 직선으로 이보다 가까우면 대중교통 대신 걸어가라고 안내한다
@@ -91,10 +92,10 @@ export function routesFromTransit(list, poiId, destination) {
 const point = (p) => `${encodeURIComponent(p.name || '위치')},${p.y},${p.x}`
 
 /**
- * now: 버스 운행 시간을 가릴 때 쓰는 지금 시각 (테스트에서 바꾼다)
+ * now: 버스 운행 시간을 가릴 때 쓰는 지금 시각. 기본은 키오스크 시계 (설정의 '시각' 탭에서 맞춘 시각, settings/kioskClock.js)
  * backup: 경로 백업을 쓰는 방식 'auto' | 'off' | 'only' (기본은 설정 페이지에서 저장한 값)
  */
-export async function route(poiId, { now = new Date(), backup = readRouteBackup() } = {}) {
+export async function route(poiId, { now = kioskNow(), backup = readRouteBackup() } = {}) {
   lastLandingUrl = null
   landingUrlById = new Map()
   const dest = placeOf(poiId)

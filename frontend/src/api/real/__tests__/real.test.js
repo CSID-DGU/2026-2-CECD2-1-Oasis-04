@@ -11,6 +11,7 @@ import { route } from '../route.js'
 import { createQr } from '../qr.js'
 import { getLocation, clearOrigin } from '../location.js'
 import { toPoi } from '../poi.js'
+import { KIOSK_CLOCK_KEY } from '../../../settings/kioskClock.js'
 
 const ok = (data) => ({ success: true, data, latency_ms: 1 })
 const fail = (code, easy_message) => ({ success: false, error: { code, message: code, easy_message }, latency_ms: 1 })
@@ -245,6 +246,22 @@ describe('real API', () => {
       await route('SUB_0220_2호선')
       expect(await createQr('SUB_0220_2호선#2')).toEqual({ url: 'https://m.example/2' })
       expect(await createQr('SUB_0220_2호선#1')).toEqual({ url: 'https://m.example/1' })
+    })
+    it('버스 운행 시간은 키오스크 시계로 가린다: 설정에서 밤으로 맞추면 심야버스 경로가 나온다 (2026-11-27)', async () => {
+      const NIGHT_ROUTE = { ...BUS_ROUTE, steps: [step('BUS', { duration_seconds: 2400, stop_names: ['종로3가', '선릉역'], vehicle_names: ['N26(심야)'] })] }
+      // 설정의 '시각' 탭이 적어 두는 값: 맞춘 시각과 실제 시각의 차이(ms)
+      const clockSetTo = (iso) => ({
+        getItem: (key) => (key === KIOSK_CLOCK_KEY ? String(new Date(iso).getTime() - Date.now()) : null),
+        setItem: () => {},
+        removeItem: () => {},
+      })
+      await prepare()
+      vi.stubGlobal('localStorage', clockSetTo('2026-11-28T02:30:00+09:00'))
+      mockFetch([NIGHT_ROUTE])
+      expect((await route('SUB_0220_2호선')).routes).toHaveLength(1)
+      vi.stubGlobal('localStorage', clockSetTo('2026-11-27T14:00:00+09:00'))
+      mockFetch([NIGHT_ROUTE])
+      expect((await route('SUB_0220_2호선')).routes).toEqual([])
     })
     it('경로가 없으면 빈 목록, 그 뒤 createQr 는 QR_ERROR', async () => {
       await prepare()
