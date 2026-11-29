@@ -1,4 +1,4 @@
-from normalize import make_aliases, normalize_name, to_jamo, to_phonetic
+from normalize import make_aliases, normalize_name, pron_keys, pron_variants, to_jamo, to_phonetic
 from rapidfuzz import fuzz
 
 
@@ -46,3 +46,37 @@ def test_phonetic_key_brings_misrecognitions_closer():
 def test_phonetic_key_merges_nasal_batchim_and_ae_e():
     assert to_phonetic("당") == to_phonetic("단")
     assert to_phonetic("개") == to_phonetic("게")
+
+
+def test_pron_variants_follow_korean_sound_rules():
+    assert pron_variants("선릉")[0] == "설릉"            # 유음화 (ㄴㄴ 으로 읽는 사람도 있어 '선능' 도 만든다)
+    assert "선능" in pron_variants("선릉")
+    assert pron_variants("신림")[0] == "실림"
+    assert pron_variants("독립문") == ["동님문"]          # ㄹ의 비음화 + 비음화
+    assert pron_variants("청량리") == ["청냥니"]
+    assert pron_variants("공릉") == ["공능"]
+    assert pron_variants("왕십리") == ["왕심니"]          # normalize_name 의 '왕10리' 를 '왕십리' 로 되읽어서
+    assert pron_variants("종로3가") == ["종노삼가"]
+    assert pron_variants("압구정") == ["압꾸정"]          # 된소리
+    assert pron_variants("백화점") == ["배콰점"]          # 거센소리
+
+
+def test_pron_variants_keep_each_way_people_say_it():
+    assert pron_variants("학여울") == ["하겨울", "항녀울"]       # 받침이 넘어가거나, ㄴ이 덧나거나
+    assert pron_variants("서울역") == ["서우력", "서울력"]
+    assert "시청녁" in pron_variants("시청역")
+    assert "저놔국" in pron_variants("전화국")                   # ㅎ 약화
+
+
+def test_pron_keys_match_spellings_written_as_heard():
+    for heard, name in [("설릉", "선릉"), ("왕심니", "왕십리"), ("동님문", "독립문"), ("항녀울", "학여울"),
+                        ("하겨울", "학여울"), ("청냥니", "청량리"), ("종노3가", "종로3가"), ("물래", "문래")]:
+        assert set(pron_keys(heard, n_insert=False)) & set(pron_keys(name)), (heard, name)   # 검색이 쓰는 방식 그대로
+    assert not set(pron_keys("신림")) & set(pron_keys("선릉"))
+
+
+def test_heard_side_leaves_out_added_n():
+    # 들은 말(질의)에는 덧나는 ㄴ을 넣지 않는다. 표기 쪽에만 있으면 '서울력' 이라고 들은 말도 서울역을 찾는다
+    assert pron_variants("서울역", n_insert=False) == ["서우력"]
+    assert pron_variants("학여울", n_insert=False) == ["하겨울"]
+    assert set(pron_keys("서울력", n_insert=False)) & set(pron_keys("서울역"))

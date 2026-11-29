@@ -63,6 +63,13 @@ def test_misrecognition_finds_station(kb_dir):
     assert any("잠실" in n for n in names), names
 
 
+def test_name_written_as_pronounced_finds_station(kb_dir):
+    # 표준 발음대로 적힌 말(설릉역, 종노삼가)도 정식 이름이 1순위
+    kb = TransitKB(kb_dir, weights=(0.8, 0.1, 0.1), geo_radius_m=20000, use_embedding=False)
+    assert kb.search("설릉역", JONGNO, k=3)[0]["name"].startswith("선릉")
+    assert kb.search("종노삼가", JONGNO, k=3)[0]["name"] == "종로3가"
+
+
 def test_old_station_name_resolves_via_alias(kb_dir):
     kb = TransitKB(kb_dir, use_embedding=False)
     res = kb.search("당고개", JONGNO, k=3)

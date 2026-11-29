@@ -31,6 +31,28 @@ def test_station_wins_over_incidental_words(kb_dir):
     assert all(c["poi_type"] == "SUBWAY_STATION" or c["name"].startswith("선릉") for c in got)
 
 
+class _TwinKB:
+    """서울 지식베이스의 동음 한 쌍만 담은 가짜: 안암역 [아남] 과 '아남'(아남.대우아파트 정류장의 별칭)"""
+    term_to_pois = {"아남": {"BUS_1"}, "안암": {"SUB_1"}, "안암역": {"SUB_1"}}
+    places = {"SUB_1": ("안암(고대병원앞)", "SUBWAY_STATION"), "BUS_1": ("아남.대우아파트", "BUS_STOP")}
+
+    def search(self, query, kiosk_xy=None, k=5):
+        out = []
+        for term, pids in self.term_to_pois.items():
+            sim = 1.0 if term == query else 0.92 if {term, query} == {"아남역", "안암역"} else 0.0
+            out += [{"poi_id": p, "name": self.places[p][0], "poi_type": self.places[p][1], "score": sim, "jamo_sim": sim,
+                     "matched": term} for p in pids if sim]
+        return sorted(out, key=lambda c: -c["score"])[:k]
+
+
+def test_said_station_also_offers_station_that_sounds_the_same():
+    got = exact_candidates("아남역 가는 길 좀 알려 줘요", _TwinKB())
+    assert names(got) == ["안암(고대병원앞)", "아남.대우아파트"]      # 역을 앞세우고, 같은 점수라 /resolve 가 되묻는다
+    assert got[0]["score"] == got[1]["score"]
+    assert [c["matched"] for c in got] == ["안암역", "아남"]       # 표기가 달라야 /resolve 가 한 목적지로 합치지 않는다
+    assert names(exact_candidates("아남 가는 길 좀 알려 줘요", _TwinKB())) == ["아남.대우아파트"]   # '역' 이라고 하지 않았으면 그대로
+
+
 def test_generic_words_and_unknown_places_give_nothing(kb_dir):
     kb = TransitKB(kb_dir, use_embedding=False)
     assert exact_candidates("병원 가려는데요", kb) == []

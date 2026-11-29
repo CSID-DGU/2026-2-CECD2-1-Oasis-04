@@ -12,7 +12,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "kb"))
-from normalize import normalize_name  # noqa: E402
+from normalize import normalize_name, pron_variants  # noqa: E402
 
 PARTICLES = re.compile(r"(까지|으로|로|에서|에게|한테|이랑|하고|보다|이요|예요|이에요|은|는|이|가|을|를|에|요|도|와|과|랑|행|방면|쪽)$")
 # 정류장 이름의 일부로 지식베이스 표기에 들어와 있지만 그것만으로는 목적지가 아닌 말
@@ -54,7 +54,9 @@ def exact_candidates(text: str, kb, kiosk_xy=None, k: int = 5) -> list[dict]:
     for n in (3, 2, 1):
         hits = []
         for i in range(len(words) - n + 1):
-            for form in _forms(" ".join(words[i:i + n])):
+            chunk = normalize_name(" ".join(words[i:i + n]))
+            spoken = {chunk, PARTICLES.sub("", chunk)}
+            for form in _forms(chunk):
                 if len(form) < 2 or form in GENERIC or not re.search(r"[가-힣A-Za-z]", form):
                     continue
                 if form not in kb.term_to_pois:
@@ -65,7 +67,16 @@ def exact_candidates(text: str, kb, kiosk_xy=None, k: int = 5) -> list[dict]:
                     continue
                 target = form[:-1] if form.endswith("역") and len(form) > 2 else form
                 same_name = [c for c in found if _name_core(c["name"]) == target]
-                chosen = same_name or found       # 이름이 같은 곳이 있으면 이름 일부만 겹치는 정류장은 뺀다
+                # 이름이 같은 곳이 있으면 이름 일부만 겹치는 정류장은 뺀다
+                chosen = [{**c, "matched": form} for c in (same_name or found)]
+                # '…역' 이라고 말했는데 '역'을 뗀 표기로 정류장만 맞았다: 소리가 같은 역이 있으면 함께 올려 되묻게 한다
+                # ('아남역' → 안암역 [아남] 과 아남.대우아파트 정류장. 서울 표기 중 역이 낀 동음은 이 한 쌍뿐이다).
+                # 역은 자기 표기(matched)를 그대로 두어야 /resolve 가 정류장과 한 목적지로 합치지 않는다
+                if form + "역" in spoken and not any(c["poi_type"] == "SUBWAY_STATION" for c in chosen):
+                    sound = set(pron_variants(form))
+                    twins = [c for c in kb.search(form + "역", kiosk_xy, k=10)
+                             if c["poi_type"] == "SUBWAY_STATION" and sound & set(pron_variants(_name_core(c["name"])))]
+                    chosen = twins + chosen
                 # 이름이 같은 지하철역과 버스 정류장이 함께 있으면 지하철역을 앞세운다 ('시청' → 시청역, '시청역' 정류장은 그다음).
                 # 뒤에서 점수순으로 다시 묶으므로 역의 점수를 가장 높은 후보와 맞춰 둔다
                 if any(c["poi_type"] == "SUBWAY_STATION" for c in chosen):
@@ -73,7 +84,7 @@ def exact_candidates(text: str, kb, kiosk_xy=None, k: int = 5) -> list[dict]:
                     chosen = sorted(({**c, "score": top_score} if c["poi_type"] == "SUBWAY_STATION" else c for c in chosen),
                                     key=lambda c: c["poi_type"] != "SUBWAY_STATION")
                 rank = (0 if same_name else 1, 0 if any(c["poi_type"] == "SUBWAY_STATION" for c in chosen) else 1, -len(form), i)
-                hits.append((rank, [{**c, "matched": form} for c in chosen]))
+                hits.append((rank, chosen))
                 break
         if hits:
             return min(hits, key=lambda h: h[0])[1]

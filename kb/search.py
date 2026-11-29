@@ -1,7 +1,10 @@
 """하이브리드 장소 검색: 자모·발음 편집거리 + 문장 임베딩 + 키오스크 거리.
 
 score = w_jamo · str_sim + w_emb · emb_sim + w_geo · geo_score   (각 0~1)
-  str_sim  : max(rapidfuzz ratio(자모), 0.95 × ratio(발음 키)) / 100   — 오인식(선능력→선릉역)에 강하게
+  str_sim  : max(rapidfuzz ratio(자모), 0.92 × ratio(소리 키)) / 100   — 오인식(선능력→선릉역)에 강하게
+             소리 키는 적힌 그대로끼리 견주고, 소리 나는 대로 읽은 꼴(설릉, 왕심니, 항녀울)이 낀 쌍은
+             거의 같을 때(VARIANT_MIN 이상)만 친다. 덧나는 ㄴ(항녀울, 서울력)은 표기 쪽에만 넣는다
+             (질의에도 넣으면 '…ㄴ녁' 끝끼리 겹쳐 점수가 부푼다)
   emb_sim  : 코사인 유사도 (정규화 임베딩 내적). 후보 전부에 대해 계산한다
   geo_score: 1 - min(거리, radius) / radius  (키오스크 좌표가 없으면 0)
 
@@ -19,8 +22,12 @@ import sys
 import threading
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from normalize import normalize_name, to_jamo, to_phonetic  # noqa: E402
+from normalize import normalize_name, pron_keys, to_jamo  # noqa: E402
 from stop_routes import index_by_ars  # noqa: E402
+
+# 소리 나는 대로 읽은 꼴이 낀 소리 키 쌍은 ratio 가 이 이상일 때만 점수에 넣는다.
+# 읽은 꼴은 표기마다 여러 개라, 멀리 닮은 쌍까지 치면 꼴이 많은 표기가 엉뚱한 질의에 끌려온다 (창량역 → 창신녁)
+VARIANT_MIN = 85
 
 
 def haversine_m(x1, y1, x2, y2):
@@ -67,7 +74,15 @@ class TransitKB:
         self.uniq = sorted(self.term_to_pois)          # build_kb.py 의 terms_uniq.json 과 같은 순서
         self.term_index = {t: i for i, t in enumerate(self.uniq)}
         self.jamo_list = [to_jamo(t) for t in self.uniq]
-        self.phon_list = [to_phonetic(t) for t in self.uniq]
+        # 소리 키: 표기 하나에 여러 개 (적힌 그대로 + 소리 나는 대로 읽은 꼴들: 선릉 → 설릉·선능, 학여울 → 하겨울·항녀울).
+        # 한 줄로 펼쳐 두고 pron_owner 로 표기를 찾는다. 표기 i 의 키는 pron_list[pron_start[i]:pron_start[i + 1]]
+        self.pron_list, self.pron_owner, self.pron_start = [], [], []
+        for i, t in enumerate(self.uniq):
+            self.pron_start.append(len(self.pron_list))
+            keys = pron_keys(t)
+            self.pron_list += keys
+            self.pron_owner += [i] * len(keys)
+        self.pron_start.append(len(self.pron_list))
         self.index = None
         self.model = None
         faiss_path = os.path.join(self.dir, "terms.faiss")
@@ -190,14 +205,29 @@ class TransitKB:
         q = normalize_name(query)
         if not q:
             return []
-        qj, qp = to_jamo(q), to_phonetic(q)
+        qj, qps = to_jamo(q), pron_keys(q, n_insert=False)   # 덧나는 ㄴ은 표기 쪽에만 (들은 말은 적힌 대로)
 
-        # 1) 문자열 유사도 후보 (자모, 발음 키 각각 상위 str_limit 표기)
+        def pron_sim(i):   # 질의와 표기 i 의 소리 키끼리 가장 가까운 쌍 (읽은 꼴끼리는 VARIANT_MIN 이상일 때만)
+            keys = self.pron_list[self.pron_start[i]:self.pron_start[i + 1]]
+            best = fuzz.ratio(qps[0], keys[0])
+            for a in qps:
+                for b in keys:
+                    s = fuzz.ratio(a, b)
+                    if s >= VARIANT_MIN:
+                        best = max(best, s)
+            return best
+
+        # 1) 문자열 유사도 후보 (자모, 소리 키 각각 상위 str_limit 개). 소리 키는 질의도 여러 꼴이라 꼴마다 찾는다
         term_sim = {}
         for _, score, idx in process.extract(qj, self.jamo_list, scorer=fuzz.ratio, limit=str_limit):
             term_sim[self.uniq[idx]] = max(term_sim.get(self.uniq[idx], 0.0), score / 100)
-        for _, score, idx in process.extract(qp, self.phon_list, scorer=fuzz.ratio, limit=str_limit):
-            term_sim[self.uniq[idx]] = max(term_sim.get(self.uniq[idx], 0.0), 0.92 * score / 100)
+        for qi, qp in enumerate(qps):
+            for _, score, idx in process.extract(qp, self.pron_list, scorer=fuzz.ratio, limit=str_limit):
+                owner = self.pron_owner[idx]
+                if score < VARIANT_MIN and not (qi == 0 and idx == self.pron_start[owner]):
+                    continue   # 적힌 그대로끼리가 아닌 쌍(읽은 꼴)은 거의 같을 때만 친다
+                t = self.uniq[owner]
+                term_sim[t] = max(term_sim.get(t, 0.0), 0.92 * score / 100)
 
         # 2) 임베딩: 질의 벡터 1회 계산 → 임베딩 상위 후보 추가 + 모든 후보의 코사인 유사도
         emb_sim = {}
@@ -210,7 +240,7 @@ class TransitKB:
                     t = self.uniq[i]
                     emb_sim[t] = float(s)
                     if t not in term_sim:
-                        term_sim[t] = max(fuzz.ratio(qj, self.jamo_list[i]), 0.92 * fuzz.ratio(qp, self.phon_list[i])) / 100
+                        term_sim[t] = max(fuzz.ratio(qj, self.jamo_list[i]), 0.92 * pron_sim(i)) / 100
             for t in term_sim:
                 if t not in emb_sim:
                     vec = self.index.reconstruct(self.term_index[t])
