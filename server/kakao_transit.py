@@ -12,6 +12,8 @@ from transit_labels import bus_labels, subway_line_id
 
 PUBLIC_TRANSIT_URL = "https://dapi.kakao.com/v2/routing/publictraffic"
 WALK_URL = "https://dapi.kakao.com/v2/routing/walk"
+# 마지막 승차 구간 뒤에 서버가 붙이는 도보 구간의 안내 문구. 이 구간의 시간은 경로 전체 시간에 들어 있지 않다 (route_rank.py)
+FINAL_WALK_GUIDANCE = "목적지까지 도보"
 
 
 @dataclass(frozen=True, slots=True)
@@ -188,6 +190,6 @@ def routes_with_final_walk(payload, end_longitude, end_latitude):
         walk = walks.get(start)
         if walk is not None:
             seconds, meters = walk
-            step = TransitStep("WALKING", "목적지까지 도보", seconds, meters, [], [])
+            step = TransitStep("WALKING", FINAL_WALK_GUIDANCE, seconds, meters, [], [])
             routes[i] = replace(routes[i], steps=[*routes[i].steps, step])
     return routes

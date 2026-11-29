@@ -28,6 +28,14 @@ class GuidedTransitRoute(TransitRoute):
             "examples": [["출발 정류장에서 101번, 102번 버스 중 한 대를 타세요. 도착 정류장에서 내리세요."]],
         }
     )
+    elder_score: float | None = field(
+        default=None,
+        kw_only=True,
+        metadata={
+            "description": "어르신 맞춤 점수(체감 분, 소수 첫째 자리). 낮을수록 어르신에게 편한 경로이며 이 값 순으로 정렬된다 (route_rank.py)",
+            "examples": [19.0],
+        },
+    )
 
     @model_serializer(mode="wrap")
     def _serialize_guidance_first(self, serialize: SerializerFunctionWrapHandler):
@@ -75,7 +83,7 @@ def _step_instruction(step: TransitStep) -> str:
     return step.guidance
 
 
-def add_route_guidance(route: TransitRoute, landing_url: str) -> GuidedTransitRoute:
+def add_route_guidance(route: TransitRoute, landing_url: str, elder_score: float | None = None) -> GuidedTransitRoute:
     mode = ROUTE_MODE_SENTENCES[route.type]
     duration = _format_duration(route.duration_seconds)
     transfers = f"{route.transfers}번 갈아타요." if route.transfers else "갈아타지 않아요."
@@ -89,4 +97,5 @@ def add_route_guidance(route: TransitRoute, landing_url: str) -> GuidedTransitRo
         exit=route.exit,
         summary=f"{mode} 약 {duration} 걸려요. {transfers}",
         instructions=[_step_instruction(step) for step in route.steps],
+        elder_score=None if elder_score is None else round(elder_score, 1),
     )

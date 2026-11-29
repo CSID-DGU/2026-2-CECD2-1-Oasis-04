@@ -14,6 +14,7 @@ from place_search import PlaceSearch
 from places import Place, load_places
 from route_guidance import GuidedTransitRoute, add_route_guidance
 from route_landing import landing_page, save_landings
+from route_rank import rank_routes
 
 
 @dataclass
@@ -88,7 +89,7 @@ def search_places(
     "/routes/transit",
     tags=["길찾기"],
     summary="대중교통 경로 및 한국어 안내 조회",
-    response_description="환승 횟수, 총 소요 시간 순으로 오름차순 정렬한 경로와 한국어 안내. 경로가 없으면 빈 배열.",
+    response_description="어르신 맞춤 점수(`elder_score`)가 낮은 순으로 정렬한 경로와 한국어 안내. 경로가 없으면 빈 배열.",
     responses={
         200: {
             "content": {
@@ -105,6 +106,7 @@ def search_places(
                                     "duration_seconds": 1200,
                                     "distance_meters": 4200,
                                     "transfers": 0,
+                                    "elder_score": 19.0,
                                     "steps": [
                                         {
                                             "type": "BUS",
@@ -145,8 +147,10 @@ def get_transit_routes(
     `provider=odsay` 로 ODsay 만 부를 때는 키가 없으면 `503`, 하루 한도를 넘으면 `429`, ODsay 오류면 `502` 를 반환한다.
 
     경로별로 전체 소요 시간(초), 거리(미터), 환승 횟수와 이동 구간 목록을 반환한다.
-    환승 횟수가 적은 경로가 먼저 나오며, 같은 경우 총 소요 시간이 짧은 경로가 먼저 나온다.
-    두 값이 모두 같으면 카카오맵 응답의 순서를 따른다.
+    어르신 맞춤 점수(`elder_score`, 체감 분)가 낮은 경로가 먼저 나온다 (route_rank.py).
+      점수 = 탑승시간 + Σ도보 구간마다 [2분/100m + 300m 넘는 만큼 2분/100m 더] + 환승 1번당 10분
+           + 버스↔지하철 환승 1번당 3분 + 지하철 탑승 구간 1개당 2분 − 대안 버스 1대당 1분(최대 3분)
+    점수가 같으면 환승 횟수가 적은 순, 총 소요 시간이 짧은 순, 받은 순서를 따른다.
     `summary`는 교통수단·소요 시간·환승 횟수의 요약이고,
     `instructions`는 `steps` 순서에 맞춘 한국어 안내다.
     `steps`의 `guidance`는 카카오맵이 제공한 원본 문구다.
@@ -169,12 +173,11 @@ def get_transit_routes(
         # provider=odsay 일 때만 여기로 온다. auto 에서는 카카오맵의 오류가 그대로 올라간다
         raise HTTPException(status_code=BACKUP_ERROR_STATUS.get(error.code, 502), detail=f"BACKUP_{error.code}: {error}") from None
     response.headers["X-Route-Provider"] = source
-    routes.sort(key=lambda route: (route.transfers, route.duration_seconds))
     base = (environ.get("ROUTE_PUBLIC_BASE_URL") or str(request.base_url)).rstrip("/")
     entries = []
-    for route in routes:
+    for route, score in rank_routes(routes):
         route_id = token_urlsafe(16)
-        guided = add_route_guidance(route, f"{base}/routes/qr?route_id={route_id}")
+        guided = add_route_guidance(route, f"{base}/routes/qr?route_id={route_id}", score)
         entries.append((route_id, guided))
     save_landings(entries)
     return [guided for _, guided in entries]
