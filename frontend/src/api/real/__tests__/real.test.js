@@ -219,15 +219,36 @@ describe('real API', () => {
         ],
       })
     })
-    it('버스는 늘 다니는 번호를 고르고, 경로가 많아도 서버가 준 순서대로 앞의 3개만 쓴다', async () => {
+    it('버스는 늘 다니는 번호를 고르고, 경로가 많으면 어르신 맞춤 점수가 낮은 순으로 앞의 3개만 쓴다 (2026-11-27)', async () => {
       await prepare()
-      mockFetch([BUS_ROUTE, SUBWAY_ROUTE, BUS_ROUTE, SUBWAY_ROUTE, BUS_ROUTE])
+      // 점수 = 걸리는 시간 + 환승 1번당 10분 + 걷는 거리 100m당 2분: 버스 40분(환승 없음) = 40, 지하철 31분(환승 1번, 도보 40m) = 41.6
+      mockFetch([SUBWAY_ROUTE, BUS_ROUTE, SUBWAY_ROUTE, BUS_ROUTE, BUS_ROUTE])
       const { routes } = await route('SUB_0220_2호선')
       expect(routes.map((r) => [r.id, r.durationMin, r.legs[0].mode, r.legs[0].number ?? r.legs[0].label])).toEqual([
         ['SUB_0220_2호선#1', 40, 'BUS', '273'],
-        ['SUB_0220_2호선#2', 31, 'WALK', undefined],
+        ['SUB_0220_2호선#2', 40, 'BUS', '273'],
         ['SUB_0220_2호선#3', 40, 'BUS', '273'],
       ])
+    })
+    it('환승 없는 버스가 여러 대여도 훨씬 빠른 지하철 경로가 3개 안에 들어온다 (2026-11-27)', async () => {
+      await prepare()
+      const SLOW_BUS = { ...BUS_ROUTE, duration_seconds: 3000 } // 50분
+      mockFetch([SLOW_BUS, SLOW_BUS, SLOW_BUS, SLOW_BUS, SUBWAY_ROUTE])
+      const { routes } = await route('SUB_0220_2호선')
+      expect(routes.map((r) => [r.id, r.durationMin, r.legs[0].mode])).toEqual([
+        ['SUB_0220_2호선#1', 31, 'WALK'],
+        ['SUB_0220_2호선#2', 50, 'BUS'],
+        ['SUB_0220_2호선#3', 50, 'BUS'],
+      ])
+    })
+    it('휴대폰으로 보낼 주소는 줄을 다시 세운 뒤의 경로와 짝이 맞는다 (2026-11-27)', async () => {
+      await prepare()
+      const SLOW_BUS = { ...BUS_ROUTE, duration_seconds: 3000, landing_url: 'https://m.example/bus' }
+      mockFetch([SLOW_BUS, { ...SUBWAY_ROUTE, landing_url: 'https://m.example/subway' }])
+      const { routes } = await route('SUB_0220_2호선')
+      expect(routes.map((r) => r.durationMin)).toEqual([31, 50])
+      expect(await createQr('SUB_0220_2호선#1')).toEqual({ url: 'https://m.example/subway' })
+      expect(await createQr('SUB_0220_2호선#2')).toEqual({ url: 'https://m.example/bus' })
     })
     it('경로 조회 뒤에는 같은 출발·도착지의 카카오맵 주소를 휴대폰으로 보낼 수 있다', async () => {
       await prepare()

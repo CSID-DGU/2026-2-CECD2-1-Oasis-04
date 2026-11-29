@@ -7,9 +7,11 @@
 //
 // 서버 응답 → 화면 모양 (mock/route.js 와 같은 { routes: [...] }, 1순위가 첫 번째)
 //   200 + 경로 배열  → { routes: [{ id, durationMin, exit, start, legs }] }   디자인 문서 9-2절 모양 (바꾸는 규칙·대체 동작은 routeLegs.js)
-//                      순서는 서버가 준 그대로(환승이 적은 순, 같으면 빨리 가는 순)이고, 화면에 맞춰 앞의 3개만 쓴다.
-//                      그 전에 지금 다니지 않는 버스(심야·출근·퇴근·새벽·평일 버스)로 가는 경로를 뺀다 (timedBus.js, 2026-11-22).
-//                      다 빠지면 빈 배열과 같다
+//                      먼저 지금 다니지 않는 버스(심야·출근·퇴근·새벽·평일 버스)로 가는 경로를 뺀다 (timedBus.js, 2026-11-22).
+//                      다 빠지면 빈 배열과 같다.
+//                      남은 경로를 어르신 맞춤 점수(걸리는 시간 + 환승 1번당 10분 + 걷는 거리 100m당 2분)로 줄 세워
+//                      앞의 3개만 쓴다 (routeRank.js, 2026-11-27). 서버는 환승이 적은 순으로 주는데, 그대로 3개를 자르면
+//                      환승 없는 버스 여러 대에 밀려 훨씬 빠른 지하철 경로가 보이지 않았다
 //   200 + 빈 배열    → { routes: [] }                     (ROUTING 핸들러가 '가는 길을 찾을 수 없어요' 로 처리)
 //   아주 가까운 곳    → 서버를 부르지 않고 ApiError(TOO_CLOSE, '가까운 곳이라 걸어서 가실 수 있어요. 약 300미터예요.')
 //   5xx              → ApiError(UPSTREAM)  그 밖의 응답·좌표를 모름 → ApiError(UNKNOWN)          (오류 코드는 docs/frontend-plan.md 2-3절)
@@ -27,6 +29,7 @@ import { placeOf } from './poi.js'
 import { ApiError } from '../apiError.js'
 import { legsFromSteps, startFromSteps, destinationPlace } from './routeLegs.js'
 import { runningRoutes } from './timedBus.js'
+import { rankRoutes } from './routeRank.js'
 import { providerOf, readRouteBackup } from '../../settings/routeBackup.js'
 import { kioskNow } from '../../settings/kioskClock.js'
 
@@ -126,8 +129,8 @@ export async function route(poiId, { now = kioskNow(), backup = readRouteBackup(
   const { status, body } = await routeFetch(`/routes/transit?${query}`, { timeoutMs: 12000 })
   if (status >= 500) throw new ApiError('UPSTREAM', null) // 카카오맵 조회 실패·키 미설정 등 (백업도 실패했거나 쓸 수 없을 때)
   if (status !== 200 || !Array.isArray(body)) throw new ApiError('UNKNOWN', null)
-  // 지금 다니지 않는 버스로 가는 경로를 뺀다. 남는 경로가 없으면 경로가 없는 것과 같다
-  const list = runningRoutes(body, now)
+  // 지금 다니지 않는 버스로 가는 경로를 빼고, 어르신 맞춤 점수로 줄 세운다. 남는 경로가 없으면 경로가 없는 것과 같다
+  const list = rankRoutes(runningRoutes(body, now))
   if (list.length === 0) return { routes: [] }
 
   lastLandingUrl = `https://map.kakao.com/link/by/traffic/${point(origin)}/${point(dest)}`
