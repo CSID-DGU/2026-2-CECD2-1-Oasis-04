@@ -1,6 +1,6 @@
 // 경로 순서 (2026-11-27): 걸리는 시간 + 환승 1번당 10분 + 걷는 거리 100m당 2분 점수로 줄 세우는지.
 import { describe, it, expect } from 'vitest'
-import { elderScore, rankRoutes, walkMeters } from '../routeRank.js'
+import { elderScore, rankRoutes, rankedByServer, walkMeters } from '../routeRank.js'
 
 const walk = (m) => ({ type: 'WALKING', distance_meters: m, duration_seconds: Math.round(m * 0.9) })
 const ride = (type) => ({ type, distance_meters: 5000, duration_seconds: 900 })
@@ -47,5 +47,14 @@ describe('경로 순서: 어르신 맞춤 점수', () => {
   it('걸리는 시간을 모르는 경로는 맨 뒤로 간다', () => {
     const list = [{ name: '모름', transfers: 0, steps: [] }, route('앎', 90, 2, [ride('BUS'), ride('BUS'), ride('BUS')])]
     expect(rankRoutes(list).map((r) => r.name)).toEqual(['앎', '모름'])
+  })
+
+  it('경로마다 서버의 elder_score 가 있을 때만 서버가 줄 세운 것으로 본다 (2026-12-01)', () => {
+    const scored = (name, score) => ({ ...route(name, 30, 0, [ride('BUS')]), elder_score: score })
+    expect(rankedByServer([scored('a', 34), scored('b', 40.7)])).toBe(true)
+    expect(rankedByServer([scored('a', 34), route('b', 30, 0, [ride('BUS')])])).toBe(false)   // 하나라도 없으면 화면이 줄 세운다
+    expect(rankedByServer([scored('a', null)])).toBe(false)
+    expect(rankedByServer([])).toBe(false)
+    expect(rankedByServer(null)).toBe(false)
   })
 })

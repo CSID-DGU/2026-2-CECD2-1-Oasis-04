@@ -250,6 +250,15 @@ describe('real API', () => {
       expect(await createQr('SUB_0220_2호선#1')).toEqual({ url: 'https://m.example/subway' })
       expect(await createQr('SUB_0220_2호선#2')).toEqual({ url: 'https://m.example/bus' })
     })
+    it('경로 서버가 elder_score 로 줄 세워 주면 화면이 다시 세우지 않고 그 순서를 쓴다 (2026-12-01)', async () => {
+      await prepare()
+      // 화면 점수로는 지하철(41.6)이 느린 버스(50)보다 앞이지만, 서버가 준 점수와 순서를 따른다
+      const SLOW_BUS = { ...BUS_ROUTE, duration_seconds: 3000, elder_score: 30, landing_url: 'https://m.example/bus' }
+      mockFetch([SLOW_BUS, { ...SUBWAY_ROUTE, elder_score: 41.6, landing_url: 'https://m.example/subway' }])
+      const { routes } = await route('SUB_0220_2호선')
+      expect(routes.map((r) => r.durationMin)).toEqual([50, 31])
+      expect(await createQr('SUB_0220_2호선#1')).toEqual({ url: 'https://m.example/bus' })
+    })
     it('경로 조회 뒤에는 같은 출발·도착지의 카카오맵 주소를 휴대폰으로 보낼 수 있다', async () => {
       await prepare()
       mockFetch([SUBWAY_ROUTE])
