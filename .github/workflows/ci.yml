@@ -13,9 +13,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      # 데이터·모델 없이 도는 부분만 검사한다 (torch 등 무거운 패키지는 설치하지 않음)
+      # 데이터·모델 없이 도는 부분만 검사한다 (torch 등 무거운 패키지는 설치하지 않음).
+      # 경로 서버(server/)의 패키지는 가벼워서 함께 설치한다. 서버 API 테스트가 fastapi 의 TestClient(httpx 필요)를 쓴다
       - name: Install test deps
-        run: pip install pytest ruff rapidfuzz jamo pyyaml
+        run: pip install pytest ruff rapidfuzz jamo pyyaml httpx -r server/requirements.txt
       - name: Lint
         run: ruff check kb stt server scripts tests
       - name: Unit tests
