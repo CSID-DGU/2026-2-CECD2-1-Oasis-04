@@ -118,11 +118,6 @@ def _josa_ro(word: str) -> str:
     return "로"
 
 
-def _wa(word: str) -> str:
-    ch = word.strip()[-1:] if word.strip() else ""
-    return "과" if "가" <= ch <= "힣" and (ord(ch) - 0xAC00) % 28 != 0 else "와"
-
-
 def number_families(kb) -> dict:
     """'종로' → {1: '종로1가', 3: '종로3가', …}. 지식베이스 표기 중 'N가' 로 끝나는 이름을 줄기별로 모은다 (처음 한 번만 만든다)."""
     fam = getattr(kb, "_ga_families", None)
@@ -225,8 +220,15 @@ def category_question(text: str, kb, kiosk_xy=None, limit: int = 3):
     return None
 
 
-def choice_text(names: list[str]) -> str:
-    """후보가 여럿일 때의 질문: '시청역과 서울시청 정류장 중 어디로 가세요?'"""
-    if len(names) == 2:
-        return f"{names[0]}{_wa(names[0])} {names[1]} 중 어디로 가세요?"
-    return "다음 중 어디로 가세요? " + ", ".join(names)
+def choice_text(poi_types: list[str]) -> str:
+    """후보가 여럿일 때의 질문. 후보 이름은 넣지 않는다: 화면이 질문 아래에 후보 카드를 그리고,
+    음성 안내는 질문 뒤에 후보 이름을 따로 읽는다 (팀 요청 #18, 40자 이내).
+    역과 정류장이 섞였으면 '역과 정류장 중 어디로 가세요?', 모두 역이면 '어느 역으로 가세요?'"""
+    kinds = set(poi_types)
+    if kinds == {"SUBWAY_STATION"}:
+        return "어느 역으로 가세요?"
+    if kinds == {"BUS_STOP"}:
+        return "어느 정류장으로 가세요?"
+    if kinds == {"SUBWAY_STATION", "BUS_STOP"}:
+        return "역과 정류장 중 어디로 가세요?"
+    return "어디로 가세요?"

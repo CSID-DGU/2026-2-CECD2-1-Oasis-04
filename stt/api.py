@@ -465,8 +465,10 @@ def resolve(req: ResolveRequest):
     out = [to_candidate(c) for c in groups]
     names = [confirm_name(c["display_name"]) for c in out]
     several = need and len(out) > 1
-    # 후보가 여럿이면 하나를 골라 "맞으세요?" 하지 않고 "○○과 △△ 중 어디로 가세요?" 하고 묻는다
-    ask = {"type": "CHOICE" if several else "CONFIRM", "text": choice_text(names) if several else confirm_text(names[0])}
+    # 후보가 여럿이면 하나를 골라 "맞으세요?" 하지 않고 "역과 정류장 중 어디로 가세요?" 하고 묻는다.
+    # 후보 이름은 질문에 넣지 않는다 (화면은 카드로 그리고, 음성 안내는 질문 뒤에 이름을 따로 읽는다)
+    ask = {"type": "CHOICE" if several else "CONFIRM",
+           "text": choice_text([c["poi_type"] for c in out]) if several else confirm_text(names[0])}
     return ok({"intent": "NAVIGATE", "need_confirm": need, "confirm_text": ask["text"], "ask": ask,
                "destination_candidates": out}, t0)
 

@@ -115,9 +115,12 @@ def test_station_alias_wins_over_bus_stop_with_that_name():
     assert got[0]["score"] == got[1]["score"]                     # 같은 목적지로 합쳐져 역이 남는다 (/resolve collapse)
 
 
-def test_choice_text_particles():
+def test_choice_text_has_no_names_and_is_short():
     from destination import choice_text
 
-    assert choice_text(["시청역", "서울시청 정류장"]) == "시청역과 서울시청 정류장 중 어디로 가세요?"
-    assert choice_text(["교대", "강남"]) == "교대와 강남 중 어디로 가세요?"
-    assert choice_text(["가", "나", "다"]).startswith("다음 중 어디로 가세요?")
+    assert choice_text(["SUBWAY_STATION", "BUS_STOP"]) == "역과 정류장 중 어디로 가세요?"
+    assert choice_text(["SUBWAY_STATION", "SUBWAY_STATION", "BUS_STOP"]) == "역과 정류장 중 어디로 가세요?"
+    assert choice_text(["SUBWAY_STATION", "SUBWAY_STATION"]) == "어느 역으로 가세요?"
+    assert choice_text(["BUS_STOP", "BUS_STOP"]) == "어느 정류장으로 가세요?"
+    assert choice_text(["PLACE", "BUS_STOP"]) == "어디로 가세요?"
+    assert all(len(choice_text(t)) <= 40 for t in (["SUBWAY_STATION", "BUS_STOP"], ["BUS_STOP"] * 3))   # 팀 요청 #18

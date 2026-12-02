@@ -51,7 +51,8 @@ export async function resolve(text) {
   }
   if (d.need_confirm) {
     if (d.ask?.type === 'NUMBER') pendingAsk = d.ask
-    // confirmText: 화면에 보여 줄 질문. 후보가 여럿이면 "○○과 △△ 중 어디로 가세요?", 줄기만 말했으면 "종로 몇 가로 가세요?"
+    // confirmText: 화면에 보여 줄 질문. 후보가 여럿이면 "역과 정류장 중 어디로 가세요?"처럼 이름 없이(후보는 카드로 그린다),
+    // 줄기만 말했으면 "종로 몇 가로 가세요?"
     return { status: 'OK', needConfirm: true, candidates, confirmText: d.confirm_text ?? null, ask: d.ask ?? null, transcript: query }
   }
   return { status: 'OK', needConfirm: false, poi: candidates[0], candidates, transcript: query }
