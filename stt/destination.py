@@ -26,13 +26,34 @@ GENERIC = {
 # 서울 밖 지역 이름으로 시작하는 말은 안내 범위 밖으로 본다 ('세종문화회관', '분당선'처럼 서울에서 쓰는 말과 겹치는 지역은 뺐다)
 OUTSIDE_REGIONS = ("부산", "대구", "대전", "광주", "울산", "제주", "인천", "수원", "춘천", "강릉", "전주", "청주", "천안",
                    "포항", "경주", "창원", "여수", "목포", "해운대")
+# 이름은 '서울'로 시작하지만 서울 밖에 있는 곳 (과천의 서울대공원·서울랜드 등). 비슷한 서울 이름('서울대병원')으로 가지 않게 한다
+OUTSIDE_PLACES = ("서울대공원", "서울랜드", "국립과천과학관", "과천과학관", "에버랜드", "한국민속촌")
+# 말할 때의 긴 이름 → 지식베이스에 들어 있는 줄인 이름 ('동국대학교' → '동국대', '이화여자대학교' → '이화여대')
+_SPOKEN_SHORT = (("여자대학교", "여대"), ("대학교병원", "대병원"), ("대학교", "대"))
+
+
+def short_spoken(word: str) -> str:
+    """말할 때의 긴 이름을 지식베이스의 줄인 이름으로: '한양대학교' → '한양대'. 줄일 것이 없으면 그대로"""
+    for long, short in _SPOKEN_SHORT:
+        if long in word:
+            return word.replace(long, short)
+    return word
+
+
+def outside_place(text: str) -> str | None:
+    """이름은 '서울'로 시작하지만 서울 밖에 있는 곳을 말했으면 그 이름. '서울대 공원'처럼 띄어 들어도 찾는다
+    ('서울대' 로 서울대입구역을 찾기 전에 걸러야 한다)"""
+    joined = normalize_name(text.replace(" ", ""))
+    return next((p for p in OUTSIDE_PLACES if p in joined), None)
 
 
 def _forms(chunk: str) -> list[str]:
-    """한 구간에서 시도할 표기: 그대로, 조사를 뗀 것, 각각 '역'을 붙이거나 뗀 것"""
+    """한 구간에서 시도할 표기: 그대로, 조사를 뗀 것, 각각 '역'을 붙이거나 뗀 것. 그다음 '대학교'를 '대'로 줄인 것"""
     full = normalize_name(chunk)
+    bases = [full, PARTICLES.sub("", full)]
+    bases += [short_spoken(b) for b in bases if short_spoken(b) != b]
     out = []
-    for f in (full, PARTICLES.sub("", full)):
+    for f in bases:
         for g in (f, f[:-1] if f.endswith("역") and len(f) > 2 else f + "역"):
             if g and g not in out:
                 out.append(g)

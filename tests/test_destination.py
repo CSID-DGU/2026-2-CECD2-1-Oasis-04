@@ -68,6 +68,26 @@ def test_outside_region():
     assert outside_region("선릉역 가려는데요") is None
 
 
+def test_outside_place_even_when_heard_with_a_space():
+    from destination import outside_place
+
+    # 이름은 '서울'로 시작하지만 과천에 있는 곳: '서울대' 로 서울대입구역을 찾지 않고 범위 밖으로 본다
+    assert outside_place("서울대공원 가려는데요") == "서울대공원"
+    assert outside_place("서울대 공원 가려는데요") == "서울대공원"          # 음성 인식이 띄어 쓴 경우
+    assert outside_place("서울대병원 가려는데요") is None
+    assert outside_place("서울대 가려는데요") is None
+
+
+def test_spoken_long_university_names_are_shortened():
+    from destination import _forms, short_spoken
+
+    assert "동국대" in _forms("동국대학교")             # 지식베이스에는 '동국대'(동국대입구 정류장) 만 있다
+    assert "이화여대" in _forms("이화여자대학교")
+    assert "서울대병원" in _forms("서울대학교병원")
+    assert _forms("동국대학교")[0] == "동국대학교"       # 말한 그대로가 먼저다 ('홍익대학교' 정류장처럼 긴 이름도 있다)
+    assert short_spoken("한양대학교") == "한양대" and short_spoken("선릉") == "선릉"   # 음성 보정도 같은 규칙을 쓴다
+
+
 def test_category_word_must_name_the_place():
     from destination import is_category_place
 

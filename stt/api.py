@@ -36,7 +36,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "kb"))
 from destination import (apply_context, category_question, choice_text, exact_candidates,  # noqa: E402
-                         number_families, number_question, outside_region)
+                         number_families, number_question, outside_place, outside_region)
 from intent import classify, confirm_text  # noqa: E402
 from normalize import normalize_name  # noqa: E402
 from origin import (MAX_ACCURACY_M, MAX_DISTANCE_M, PLACE_NEAR_M, SNAP_M, fixed_place, locate, pinned,  # noqa: E402
@@ -407,6 +407,10 @@ def resolve(req: ResolveRequest):
     if not text:
         return fail("VALIDATION_ERROR", "text is empty", t0)
     text = apply_context(text, req.context)    # 되묻기에 대한 짧은 답: '삼가요' + {stem: 종로} → '종로3가'
+    # 이름은 '서울'로 시작하지만 서울 밖에 있는 곳 ('서울대 공원'): '서울대' 로 서울대입구역을 찾기 전에 걸러 낸다
+    place = outside_place(text)
+    if place:
+        return fail("OUT_OF_SCOPE", f"outside service area: {place}", t0)
 
     # 후보: /stt 가 넘긴 entities 재사용 → 없으면 장소 구간 추출(단서·유사도 조건) → 터치 입력은 문장 전체로 검색
     cands = []

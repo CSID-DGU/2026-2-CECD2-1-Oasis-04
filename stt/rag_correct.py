@@ -27,7 +27,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(HERE), "kb"))
 from text_norm import normalize_for_cer  # noqa: E402
 from normalize import normalize_name  # noqa: E402
 from search import TransitKB  # noqa: E402
-from destination import ask_stems  # noqa: E402
+from destination import ask_stems, short_spoken  # noqa: E402
 
 # 장소가 아닌데 자주 나오는 말 (후보 검색에서 제외)
 STOPWORDS = {
@@ -191,6 +191,9 @@ class RagCorrector:
                         continue
                     if c_core in self.national_names or LINE_NAME.search(c_core) or c_core in stems:
                         continue  # '종로로' 처럼 조사를 뗀 형태가 줄기인 경우도 위에서 걸렀지만, 붙인 형태 쪽도 막는다
+                    # '한양대학교' 처럼 바르게 들은 긴 이름: 지식베이스에 줄인 이름('한양대')이 있으니 비슷한 '한성대학교'로 고치지 않는다
+                    if short_spoken(c_core) != c_core and short_spoken(c_core) in self.kb.term_to_pois:
+                        continue
                     c_cue = bool(other_cue or CUE_IN.search(c_core) or c_part in DIRECTIONAL)
                     if not c_cue and len(c_core) < 3:
                         continue  # 단서 없는 두 글자(가야, 수서, 역사 …)는 장소로 보지 않는다
