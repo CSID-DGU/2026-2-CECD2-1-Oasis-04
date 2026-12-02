@@ -415,8 +415,8 @@ mock이 가정하고 있는 요청·응답 형식이다. 백엔드 확정 후 �
 |---|---|---|---|
 | `GET /health` | 없음 | `{ server: bool, stt: bool }` | STT 가용 여부를 `/health`가 알려주는지, 별도 엔드포인트인지 |
 | `POST /stt` | 녹음 파일 (`FormData`, Blob) | `{ text: string }` | 파일 포맷(webm/wav), 스트리밍 여부, 빈 음성일 때 응답 |
-| `POST /resolve` | `{ text: string }` | `{ status: 'OK' \| 'NOT_UNDERSTOOD' \| 'OUT_OF_SCOPE', needConfirm: bool, poi?: Poi, candidates?: Poi[] }` | "못 알아들음"과 "범위 밖"을 구분하는 필드, 후보 최대 개수, `Poi` 구조(`id`, `name`, `category`) |
-| `POST /route` 또는 `GET /route?poi_id=` | `{ poiId: string }` | `{ routes: Route[] }` (최대 3개, 1순위가 첫 번째). `Route` = 디자인 문서 9-2절 형식 `{ id, durationMin, exit, start, legs[] }` (아래 '경로 모양', 8단계. 예전 필드 `rank`·`summary`·`transfers` 는 9단계에서 지움) | 노선 ID·출구·마지막 걷기·버스 종류 값(`team-requests.md` #2~#6). 경로 없음은 빈 배열 |
+| `POST /resolve` | `{ text: string }` | `{ status: 'OK' \| 'NOT_UNDERSTOOD' \| 'OUT_OF_SCOPE', needConfirm: bool, poi?: Poi, candidates?: Poi[] }` <span style="color:red">(2026-12-02 STT) real 은 `confirmText`(후보가 여럿일 때 서버 질문. 후보 이름 없이 40자 이내), `ask`(되묻기 종류), `transcript`(들은 말)도 싣는다</span> | "못 알아들음"과 "범위 밖"을 구분하는 필드, 후보 최대 개수, `Poi` 구조(`id`, `name`, `category`) |
+| `POST /route` 또는 `GET /route?poi_id=` | `{ poiId: string }` | `{ routes: Route[] }` (최대 3개, 1순위가 첫 번째). `Route` = 디자인 문서 9-2절 형식 `{ id, durationMin, exit, start, legs[] }` (아래 '경로 모양', 8단계. 예전 필드 `rank`·`summary`·`transfers` 는 9단계에서 지움) <span style="color:red">(2026-12-02 STT) real 의 순서: 지금 다니지 않는 버스로 가는 경로를 먼저 빼고(`api/real/timedBus.js`, 2026-11-22), 경로 서버가 어르신 맞춤 점수(`elder_score`)로 세운 순서를 그대로 쓴다. 점수가 없는 응답이면 화면이 비슷한 점수로 다시 세운다(`api/real/routeRank.js`, 2026-11-27·12-01). 그다음 앞 3개</span> | 노선 ID·출구·마지막 걷기·버스 종류 값(`team-requests.md` #2~#6). 경로 없음은 빈 배열 <span style="color:red">(#2·#3·#6 은 2026-11-23 서버 반영)</span> |
 | `GET /pois` (가정) | 없음 | `Poi[]` | 손으로 고르기 목록을 서버에서 주는지, 키오스크에 내장하는지 (6절 1번) |
 | `POST /location` | `{ kiosk_id, x?, y?, accuracy? }` | `{ name, easy_text, source, snapped, accuracy_m, fallback_reason, place? }` → 앱 `{ name, text, source, snapped, accuracyM, reason, place }` | `place`(디자인 문서 8-5절)를 서버가 주는지 (`team-requests.md` #1). 주기 전에는 `place: null` → 큰 띠는 "정보 없음", 얇은 띠는 위치 응답의 `name` 을 이름 규칙으로 보이고 이름도 없을 때만 비움 (7단계, 2026-11-20 보완) |
 | `POST /qr` (가정) | `{ routeId: string }` | `{ url: string }` | QR을 서버가 만드는지, 프론트가 URL로 직접 그리는지 (6절 2번) |
@@ -440,6 +440,7 @@ Route = {
 }
 ```
 
+- <span style="color:red">(2026-12-02 STT) 위 주석의 `exit` "real 은 늘 null" 은 예전 이야기다. 서버가 2026-11-23 부터 `exit` 를 주고 real 도 그 값을 쓴다 (확인되지 않으면 null). `lineId` 도 서버 `line_id` 를 먼저 쓴다</span>
 - mock: `api/mock/data/routes.js`(지하철역 묶음 A·B·C), 경우별 시험 데이터는 `api/mock/data/routeCases.js`(시안 `route-cases.js` 10가지, 버스정류장 묶음, 긴 경로). mock 은 지나는 이름 `via[]` 를 두고 정거장 수는 그 개수다
 - real: `api/real/routeLegs.js` 가 서버 `steps[]` 를 `legs[]` 로 바꾼다. 서버 모양 두 가지(지금 `/api/v1/route`, `feature/backend-route` 의 `/routes/transit`)를 모두 받는다. 대체 동작은 그 파일 머리 주석과 `team-requests.md` #2~#6
 - `toRouteGuide` 가 미리 정하는 것: R1(환승 2회 이하 최대 3개, 없으면 가장 적은 하나 = `fallback`), R3(`single`), 환승 횟수(타는 구간 수 - 1), 노선 표지 모양(원·평평한 표지·버스 네모)과 색 토큰 이름, "N번째 역에서 내려요", 걷기만(`walkOnly`), 마지막 걷기(`lastWalk`)·장소 목적지(`endsAtPlace`), 출구 유무(`hasExit`), 단계별 타임라인 항목(`timeline.full`/`merged`/`folded`), 도착 시각(`arriveAt`, `clockText`)
