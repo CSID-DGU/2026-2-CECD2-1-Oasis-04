@@ -66,7 +66,9 @@ def exact_candidates(text: str, kb, kiosk_xy=None, k: int = 5) -> list[dict]:
                 if not found:
                     continue
                 target = form[:-1] if form.endswith("역") and len(form) > 2 else form
-                same_name = [c for c in found if _name_core(c["name"]) == target]
+                # 지하철역은 별칭(통칭·옛 이름·괄호 부제)으로 맞아도 이름이 같은 것으로 친다.
+                # '서울시청' 정류장이 있어도 '서울시청'(시청역의 통칭)은 시청역으로, '고대병원'은 안암역으로 간다
+                same_name = [c for c in found if _name_core(c["name"]) == target or c["poi_type"] == "SUBWAY_STATION"]
                 # 이름이 같은 곳이 있으면 이름 일부만 겹치는 정류장은 뺀다
                 chosen = [{**c, "matched": form} for c in (same_name or found)]
                 # '…역' 이라고 말했는데 '역'을 뗀 표기로 정류장만 맞았다: 소리가 같은 역이 있으면 함께 올려 되묻게 한다

@@ -96,6 +96,25 @@ def test_ask_stems_are_the_stems_number_question_asks_about(kb_dir):
     assert "종로3가" not in stems and "선릉" not in stems
 
 
+class _AliasKB:
+    """'서울시청' 이 정류장의 이름이면서 시청역의 별칭(통칭)인 경우만 담은 가짜 지식베이스"""
+    term_to_pois = {"서울시청": {"BUS_1", "SUB_1"}}
+    places = {"SUB_1": ("시청", "SUBWAY_STATION"), "BUS_1": ("서울시청", "BUS_STOP")}
+
+    def search(self, query, kiosk_xy=None, k=5):
+        if query not in self.term_to_pois:
+            return []
+        out = [{"poi_id": p, "name": self.places[p][0], "poi_type": self.places[p][1], "score": 0.9 if p == "BUS_1" else 0.8,
+                "jamo_sim": 1.0, "matched": query} for p in self.term_to_pois[query]]
+        return sorted(out, key=lambda c: -c["score"])[:k]
+
+
+def test_station_alias_wins_over_bus_stop_with_that_name():
+    got = exact_candidates("서울시청 가려면 어떻게 가요", _AliasKB())
+    assert names(got) == ["시청", "서울시청"]                     # 통칭으로 부른 역이 이름이 같은 정류장보다 앞
+    assert got[0]["score"] == got[1]["score"]                     # 같은 목적지로 합쳐져 역이 남는다 (/resolve collapse)
+
+
 def test_choice_text_particles():
     from destination import choice_text
 
