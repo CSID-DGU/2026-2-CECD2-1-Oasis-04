@@ -430,6 +430,8 @@ def resolve(req: ResolveRequest):
     # 되묻기 2: 종류만 말했다 ('터미널 가려는데요') → "어느 터미널로 가세요?"
     if question is None and not cands:
         question = category_question(text, S.kb, xy)
+        if question and question["ask"] is None:      # 그 종류가 한 곳뿐이다 ('공항' → 김포공항역): 되묻지 않고 그곳을 확인한다
+            cands, question = question["candidates"], None
     if question:
         return ok({"intent": "NAVIGATE", "need_confirm": True, "confirm_text": question["ask"]["text"], "ask": question["ask"],
                    "destination_candidates": [to_candidate(c) for c in question["candidates"]]}, t0)

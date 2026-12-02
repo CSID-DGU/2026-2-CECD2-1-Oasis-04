@@ -190,8 +190,24 @@ def apply_context(text: str, context) -> str:
     return f"{context['stem']}{digit}가"
 
 
+# 종류 낱말 바로 뒤에 와도 그 종류의 장소로 보는 말 ('김포공항', '경동시장앞', '강변(동서울터미널)').
+# 다른 말이 이어지면 다른 것의 이름이다 ('공항시장'은 시장, '서울대학교병원'은 병원)
+_CATEGORY_TAIL = re.compile(r"^($|[0-9.·()\s]|앞|입구|정문|후문|동문|서문|남문|북문|본관|별관|본점|역|사거리|삼거리|오거리|교차로|건너)")
+
+
+def is_category_place(name: str, word: str) -> bool:
+    """이름 안의 종류 낱말(word)이 그 장소를 가리키는가: '김포공항'의 공항은 맞고 '공항시장'의 공항은 아니다"""
+    i = name.find(word)
+    while i >= 0:
+        if _CATEGORY_TAIL.match(name[i + len(word):]):
+            return True
+        i = name.find(word, i + 1)
+    return False
+
+
 def category_question(text: str, kb, kiosk_xy=None, limit: int = 3):
-    """'터미널 가려는데요' 처럼 종류만 말했을 때 → "어느 터미널로 가세요?" 와 가까운 선택지. 해당 없으면 None."""
+    """'터미널 가려는데요' 처럼 종류만 말했을 때 → "어느 터미널로 가세요?" 와 가까운 선택지. 해당 없으면 None.
+    그 종류의 장소가 한 곳뿐이면 묻지 않고 그곳만 준다 (ask 는 None. 서울 지식베이스의 공항은 김포공항뿐이다)."""
     for w in text.split():
         full = normalize_name(w)
         for word in (full, PARTICLES.sub("", full)):
@@ -199,6 +215,7 @@ def category_question(text: str, kb, kiosk_xy=None, limit: int = 3):
                 continue
             with kb._lock:
                 rows = [dict(r) for r in kb.con.execute("SELECT * FROM transit_poi WHERE name LIKE ?", (f"%{word}%",))]
+            rows = [r for r in rows if is_category_place(r["name"], word)]
             stations = [r for r in rows if r["poi_type"] == "SUBWAY_STATION"]
             rows = stations if len(stations) >= 2 else rows       # 역 이름에 들어 있으면 역만 보여 준다 (터미널, 공항)
             if kiosk_xy:
@@ -217,6 +234,8 @@ def category_question(text: str, kb, kiosk_xy=None, limit: int = 3):
                     break
             if len(places) >= 2:
                 return {"ask": {"type": "CATEGORY", "word": word, "text": f"어느 {word}{_josa_ro(word)} 가세요?"}, "candidates": places}
+            if places:
+                return {"ask": None, "candidates": places}
     return None
 
 

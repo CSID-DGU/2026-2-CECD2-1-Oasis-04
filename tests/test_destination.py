@@ -68,6 +68,24 @@ def test_outside_region():
     assert outside_region("선릉역 가려는데요") is None
 
 
+def test_category_word_must_name_the_place():
+    from destination import is_category_place
+
+    assert is_category_place("김포공항", "공항") and not is_category_place("공항시장", "공항")
+    assert is_category_place("강변(동서울터미널)", "터미널") and is_category_place("경동시장앞", "시장")
+    assert is_category_place("효창공원앞", "공원") and is_category_place("녹사평(용산구청)", "구청")
+    assert not is_category_place("서울대학교병원", "대학교")          # 대학교 병원은 대학교가 아니다
+    assert is_category_place("홍익대학교", "대학교")
+
+
+def test_category_with_one_place_gives_it_without_asking(kb_dir):
+    from destination import category_question
+
+    kb = TransitKB(kb_dir, use_embedding=False)
+    q = category_question("시장 가려는데요", kb)                    # 표본의 시장은 경동시장앞 정류장 하나
+    assert q["ask"] is None and names(q["candidates"]) == ["경동시장앞"]
+
+
 def test_number_question_asks_which_ga(kb_dir):
     from destination import apply_context, number_question
 
