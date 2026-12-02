@@ -87,6 +87,15 @@ def test_number_question_asks_which_ga(kb_dir):
     assert names(exact_candidates(apply_context("오가요", q["ask"]), kb))[0] == "종로5가"
 
 
+def test_ask_stems_are_the_stems_number_question_asks_about(kb_dir):
+    from destination import ask_stems
+
+    kb = TransitKB(kb_dir, use_embedding=False)
+    stems = ask_stems(kb)
+    assert "종로" in stems                    # 표본의 종로3가·종로5가 → 음성 보정은 '종로'를 고치지 않고 /resolve 가 되묻는다
+    assert "종로3가" not in stems and "선릉" not in stems
+
+
 def test_choice_text_particles():
     from destination import choice_text
 

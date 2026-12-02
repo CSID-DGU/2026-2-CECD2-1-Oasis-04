@@ -135,6 +135,21 @@ def number_families(kb) -> dict:
     return fam
 
 
+def ask_stems(kb) -> set:
+    """줄기만 말하면 "몇 가로 가세요?" 하고 되물을 이름들 ('종로', '을지로' …). 그 이름 그대로인 장소가 있는 줄기는 뺀다.
+    음성 보정(rag_correct)도 이 이름들은 고치지 않고 둔다 (가장 비슷한 'N가' 하나로 바꾸면 되묻지 못한다)."""
+    stems = getattr(kb, "_ask_stems", None)
+    if stems is None:
+        stems = set()
+        for stem in number_families(kb):
+            named = stem in kb.term_to_pois and any(
+                _name_core(c["name"]) == stem for c in kb.search(stem, None, k=5) if c.get("jamo_sim", 0) >= 0.999)
+            if not named:     # '충무로'처럼 그 이름의 역이 따로 있으면 묻지 않는다
+                stems.add(stem)
+        kb._ask_stems = stems
+    return stems
+
+
 def _place(kb, term: str, kiosk_xy):
     found = [c for c in kb.search(term, kiosk_xy, k=3) if c.get("jamo_sim", 0) >= 0.999]
     if not found:
@@ -150,12 +165,11 @@ def number_question(text: str, kb, kiosk_xy=None, limit: int = 3):
     선택지는 지하철역을 먼저, 그다음 가까운 순으로 limit 개.
     """
     fam = number_families(kb)
+    stems = ask_stems(kb)
     for w in text.split():
         full = normalize_name(w)
         for stem in (full, PARTICLES.sub("", full)):
-            named = stem in kb.term_to_pois and any(
-                _name_core(c["name"]) == stem for c in kb.search(stem, kiosk_xy, k=5) if c.get("jamo_sim", 0) >= 0.999)
-            if stem in fam and not named:     # '충무로'처럼 그 이름의 역이 따로 있으면 묻지 않는다
+            if stem in stems:
                 numbers = sorted(fam[stem])
                 places = [p for p in (_place(kb, fam[stem][n], kiosk_xy) for n in numbers) if p]
                 places.sort(key=lambda c: (c["poi_type"] != "SUBWAY_STATION", c.get("distance_m") or 0))

@@ -27,6 +27,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(HERE), "kb"))
 from text_norm import normalize_for_cer  # noqa: E402
 from normalize import normalize_name  # noqa: E402
 from search import TransitKB  # noqa: E402
+from destination import ask_stems  # noqa: E402
 
 # 장소가 아닌데 자주 나오는 말 (후보 검색에서 제외)
 STOPWORDS = {
@@ -147,6 +148,9 @@ class RagCorrector:
         spans = []
         pos = 0
         starts = []
+        # '종로', '을지로' 처럼 'N가' 가 여럿인 이름의 줄기는 고치지 않는다. 가장 비슷한 표기('종로1' …)로 바꾸면
+        # /resolve 가 "종로 몇 가로 가세요?" 하고 되묻지 못한다 (destination.number_question)
+        stems = ask_stems(self.kb)
         for w in words:  # 각 단어의 원문 위치
             pos = text.find(w, pos)
             starts.append(pos)
@@ -157,8 +161,8 @@ class RagCorrector:
                 full = normalize_name(chunk)
                 stripped = PARTICLES.sub("", full)
                 particle = full[len(stripped):]
-                if not re.search(r"[가-힣]", full):
-                    continue
+                if not re.search(r"[가-힣]", full) or full in stems or stripped in stems:
+                    continue      # '종로', '종로까지', '종로로' 는 그대로 둔다 (조사를 붙인 채 '종로3가'로 바뀌지 않게)
                 # 조사처럼 보이는 끝 글자까지 합친 형태가 지식베이스 표기와 똑같으면 그것이 이름이다 (여의도, 대학로, 을지로)
                 full_exact = bool(particle) and full in self.kb.term_to_pois and full not in STOPWORDS
                 if not full_exact:
@@ -185,8 +189,8 @@ class RagCorrector:
                 for c_core, c_part in options:
                     if len(c_core) < 2 or c_core in STOPWORDS or c_core in self.common_words:
                         continue
-                    if c_core in self.national_names or LINE_NAME.search(c_core):
-                        continue
+                    if c_core in self.national_names or LINE_NAME.search(c_core) or c_core in stems:
+                        continue  # '종로로' 처럼 조사를 뗀 형태가 줄기인 경우도 위에서 걸렀지만, 붙인 형태 쪽도 막는다
                     c_cue = bool(other_cue or CUE_IN.search(c_core) or c_part in DIRECTIONAL)
                     if not c_cue and len(c_core) < 3:
                         continue  # 단서 없는 두 글자(가야, 수서, 역사 …)는 장소로 보지 않는다
