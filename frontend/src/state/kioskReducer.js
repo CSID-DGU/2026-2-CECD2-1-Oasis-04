@@ -92,6 +92,8 @@ export function kioskReducer(state, action) {
   return {
     ...state,
     failCount,
+    // 확인 직후의 재발화만 직전 질문에 답할 수 있다. 재시도·수동 선택 후에는 새 요청이다.
+    ...(next === STATES.LISTENING && action.type !== EVENTS.CONFIRM_SAY_OTHER_PLACE ? { resolve: null } : {}),
     ...payloadFields(action),
     ...sessionReset,
     state: next,

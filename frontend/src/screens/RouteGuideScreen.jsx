@@ -15,7 +15,8 @@
 // 음성 안내: 화면이 열리면 지금 보이는 경로를 문장으로 읽고, 다른 경로 카드를 고르면 그 경로를 새로 읽는다
 //   (view/speechText.js routeSpeech, 2026-11-22)
 
-import { useMemo, useState } from 'react'
+import { m5 } from '../effects/m5.js'
+import { useEffect, useMemo, useState } from 'react'
 import FlowFrame from '../components/FlowFrame.jsx'
 import PrimaryButton from '../components/PrimaryButton.jsx'
 import RouteCard from '../components/RouteCard.jsx'
@@ -51,6 +52,7 @@ export default function RouteGuideScreen() {
   const [picked, setPicked] = useState({ index: 0, byTap: false })
   const index = Math.min(picked.index, Math.max(0, guide.routes.length - 1))
   const route = guide.routes[index]
+  useEffect(() => m5?.afterRender(Boolean(route)), [route])
   useSay(route ? routeSpeech(route, { destination: state.selectedPoi?.name }) : [`${NO_ROUTE_TEXT}.`])
 
   const send = (

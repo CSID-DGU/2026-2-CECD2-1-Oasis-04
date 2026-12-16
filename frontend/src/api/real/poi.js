@@ -28,7 +28,7 @@ export function toPoi(c) {
     category = m && m[2] ? `지하철 ${m[2]}` : '지하철역'
   } else if (c.poi_type === 'BUS_STOP') {
     name = c.name ?? display
-    category = '버스정류장'
+    category = c.stop_hint || '버스정류장'
   }
 
   if (Number.isFinite(c.x) && Number.isFinite(c.y)) {
@@ -38,6 +38,7 @@ export function toPoi(c) {
 
   return {
     id: c.poi_id,
+    ...(c.stop_hint ? { stopHint: c.stop_hint } : {}),
     name,
     category,
     x: c.x,

@@ -39,8 +39,9 @@ from pydantic import BaseModel, Field
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "kb"))
+from bus_stop import BusStopIndex, partial_place, stop_requested  # noqa: E402
 from destination import (apply_context, category_question, choice_text, exact_candidates, heard_as_is,  # noqa: E402
-                         number_families, number_question, outside_place, outside_region)
+                         number_families, number_question, outside_place, outside_region, usable_place)
 from intent import classify, confirm_text  # noqa: E402
 from normalize import normalize_name  # noqa: E402
 from origin import (MAX_ACCURACY_M, MAX_DISTANCE_M, PLACE_NEAR_M, SNAP_M, fixed_place, locate, pinned,  # noqa: E402
@@ -100,6 +101,7 @@ class State:
     cfg: dict = {}
     kb: Optional[TransitKB] = None
     rc: Optional[RagCorrector] = None
+    stops: Optional[BusStopIndex] = None
     model_name: str = ""
     engine: str = "base"
     device: str = ""
@@ -128,6 +130,7 @@ def startup():
     S.location_cfg = r.get("location") or {}
     S.kb = TransitKB(r.get("kb_dir", "~/data/kb_seoul"), tuple(r.get("weights", (0.8, 0.1, 0.1))),
                      float(r.get("geo_radius_m", 20000)))
+    S.stops = BusStopIndex(S.kb)
     S.kb_meta = json.load(open(os.path.join(S.kb.dir, "meta.json"), encoding="utf-8"))
 
     model_id = os.environ.get("STT_MODEL") or S.cfg["models"]["finetune_base"]
@@ -267,7 +270,8 @@ def display_name(p: dict) -> str:
 
 
 def to_candidate(c: dict) -> dict:
-    return {"poi_id": c["poi_id"], "name": c["name"], "display_name": display_name(c), "poi_type": c["poi_type"],
+    return {**({"stop_hint": c["stop_hint"]} if c.get("stop_hint") else {}),
+            "poi_id": c["poi_id"], "name": c["name"], "display_name": display_name(c), "poi_type": c["poi_type"],
             "x": c["x"], "y": c["y"], "distance_m": c.get("distance_m"), "score": c["score"]}
 
 
@@ -276,6 +280,8 @@ _SUFFIX = __import__("re").compile(r"(역|정류장|정류소)$")
 
 def dest_key(c: dict) -> str:
     """사람이 부른 이름 기준의 목적지 키. '청량리' 정류장·1호선·경의중앙선은 한 목적지로 본다"""
+    if c.get("stop_hint"):
+        return c["poi_id"]
     base = c.get("matched") or c["name"]
     return _SUFFIX.sub("", normalize_name(base))
 
@@ -434,27 +440,32 @@ def resolve(req: ResolveRequest):
     if place:
         return fail("OUT_OF_SCOPE", f"outside service area: {place}", t0)
 
-    # 후보: /stt 가 넘긴 entities 재사용 → 없으면 장소 구간 추출(단서·유사도 조건) → 터치 입력은 문장 전체로 검색
-    cands = []
-    if req.entities:
+    # 자동 추출한 짧은 지명보다 전체 정류장명을 우선한다. 실제로 이어 붙인 답만 예외다.
+    voice = req.input_mode == "VOICE" and text == req.text.strip()
+    stop_only = voice and (stop_requested(text) or stop_requested(req.raw_text))
+
+    def allowed(p):
+        return usable_place(p) and (not stop_only or p["poi_type"] == "BUS_STOP")
+
+    cands = S.stops.candidates(text, req.raw_text, xy) if voice and S.stops is not None else []
+    if not cands and req.entities and text == req.text.strip():
         for e in req.entities:
             for c in e.candidates:
                 p = S.kb.poi(c.poi_id)
-                if p:
+                if p and allowed(p):
                     cands.append({**p, "score": c.score, "distance_m": None, "matched": c.matched})
     if not cands:
-        # 지식베이스 표기·별칭과 정확히 같은 말이 있으면 그것이 목적지다 ('시청', '고터', 옛 이름 '신천역' 등)
-        cands = exact_candidates(text, S.kb, xy)
+        cands = [c for c in exact_candidates(text, S.kb, xy) if allowed(c)]
     # 되묻기 1: 'N가' 가 여럿인 이름의 줄기만 말했다 ('종로 가려는데요') → "종로 몇 가로 가세요?"
     question = None
-    if not req.entities and (not cands or cands[0].get("matched") in number_families(S.kb)):
+    if not stop_only and not req.entities and (not cands or cands[0].get("matched") in number_families(S.kb)):
         question = number_question(text, S.kb, xy)
     region = outside_region(text) if not cands and question is None else None
     if region:
         # '대전시청', '부산역'처럼 서울 밖 지역을 말했다. 비슷한 서울 정류장을 억지로 내놓지 않는다
         return fail("OUT_OF_SCOPE", f"outside service area: {region}", t0)
     # 되묻기 2: 종류만 말했다 ('터미널 가려는데요') → "어느 터미널로 가세요?"
-    if question is None and not cands:
+    if not stop_only and question is None and not cands:
         question = category_question(text, S.kb, xy)
         if question and question["ask"] is None:      # 그 종류가 한 곳뿐이다 ('공항' → 김포공항역): 되묻지 않고 그곳을 확인한다
             cands, question = question["candidates"], None
@@ -463,9 +474,9 @@ def resolve(req: ResolveRequest):
                    "destination_candidates": [to_candidate(c) for c in question["candidates"]]}, t0)
     if not cands and S.rc is not None:
         for s in S.rc.extract_spans(text, xy):
-            cands.extend(s["candidates"])
+            cands.extend(c for c in s["candidates"] if allowed(c))
     if not cands:
-        whole = S.kb.search(text, xy, k=5)
+        whole = [c for c in S.kb.search(text, xy, k=5) if allowed(c)]
         # 음성은 "응 맞아" 같은 말도 어딘가와 약하게 닮기 마련이라, 거의 같은 이름일 때만 장소로 본다
         if whole and (req.input_mode == "TOUCH" or (whole[0]["jamo_sim"] >= 0.85 and len(text.split()) <= 3)):
             cands = whole
@@ -488,12 +499,17 @@ def resolve(req: ResolveRequest):
             return fail("NO_CANDIDATE", "no destination candidate", t0)
         return ok({"intent": intent, "need_confirm": False, "confirm_text": None, "destination_candidates": []}, t0)
 
+    if voice and S.stops is not None:
+        groups = S.stops.alternatives(text, groups[0], xy) or groups
     top = groups[0]
-    need = top["score"] < CONFIRM_THRESHOLD or (len(groups) > 1 and top["score"] - groups[1]["score"] < CONFIRM_MARGIN)
+    partial = voice and not top.get("confirm_stop") and (
+        partial_place(text, top) or (bool(req.raw_text) and partial_place(req.raw_text, top)))
+    need = (partial or top.get("confirm_stop", False) or top["score"] < CONFIRM_THRESHOLD
+            or (len(groups) > 1 and top["score"] - groups[1]["score"] < CONFIRM_MARGIN))
     # 음성 보정이 들은 말을 다른 이름으로 바꿔 생긴 목적지('신릉역' → 선릉역)는 이름이 정확히 맞아도 바로 안내하지 않고
     # "선릉역으로 가시는 게 맞으세요?" 하고 한 번 묻는다. 보정은 소리가 비슷한 이름을 고를 뿐이라 틀릴 수 있다.
     # 되묻기에 대한 짧은 답을 이어 붙인 경우(context)는 문장이 바뀌었으므로 보지 않는다
-    if (req.raw_text and req.input_mode != "TOUCH" and text == req.text.strip()
+    if (req.raw_text and voice
             and S.cfg.get("rag", {}).get("confirm_corrected", True)
             and not heard_as_is(req.raw_text, top.get("matched") or top["name"])):
         need = True

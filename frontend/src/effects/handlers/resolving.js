@@ -26,11 +26,12 @@ export function resolvingHandler(state, dispatch, { api }) {
   ;(async () => {
     try {
       // 1) STT: reducer 의 transcript 를 음성 대신 보낸다
-      const { text } = await api.stt({ text: state.transcript })
+      const { text, rawText } = await api.stt({ text: state.transcript })
       if (cancelled) return
 
       // 2) 목적지 해석
-      const result = await api.resolve(text)
+      const ask = state.resolve?.ask
+      const result = rawText || ask ? await api.resolve(text, { rawText, ask }) : await api.resolve(text)
       if (cancelled) return
 
       // 3) 응답 → 이벤트

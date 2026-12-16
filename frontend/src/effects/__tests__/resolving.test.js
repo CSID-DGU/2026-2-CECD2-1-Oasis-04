@@ -6,6 +6,9 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { resolvingHandler } from '../handlers/resolving.js'
+import { initialState, kioskReducer } from '../../state/kioskReducer.js'
+import { confirmSpeech } from '../../view/speechText.js'
+import { toPoi } from '../../api/real/poi.js'
 import { STATES } from '../../state/states.js'
 import { EVENTS } from '../../state/events.js'
 import { at, flush, deferred, fakeApi, dispatchedTypes } from './helpers.js'
@@ -144,5 +147,39 @@ describe('resolvingHandler', () => {
     await flush()
 
     expect(dispatch).not.toHaveBeenCalled()
+  })
+})
+
+describe('세션별 되묻기', () => {
+  const ask = { type: 'NUMBER', stem: '종로' }
+  const start = { ...initialState, state: STATES.CONFIRMING, resolve: { ask } }
+
+  it.each(['GO_HOME', 'INACTIVITY_TIMEOUT', 'LISTEN_CANCEL', 'CONFIRM_SAY_OTHER_PLACE'])('%s 이후의 질문 범위', async (event) => {
+    let state = start
+    const send = (type) => { state = kioskReducer(state, { type }) }
+    if (event === 'LISTEN_CANCEL') send(EVENTS.CONFIRM_SAY_OTHER_PLACE)
+    send(EVENTS[event])
+    if (state.state === STATES.IDLE) send(EVENTS.MIC_BUTTON_PRESSED)
+    send(EVENTS.SPEECH_END)
+    expect(state.state).toBe(STATES.RESOLVING)
+    const api = fakeApi({
+      stt: async () => ({ text: '삼가요', rawText: '삼 가요' }),
+      resolve: async () => ({ status: 'NOT_UNDERSTOOD' }),
+    })
+    const cleanup = resolvingHandler(state, vi.fn(), { api })
+    await flush()
+    cleanup()
+    expect(api.resolve).toHaveBeenCalledWith('삼가요', {
+      rawText: '삼 가요', ask: event === 'CONFIRM_SAY_OTHER_PLACE' ? ask : undefined,
+    })
+  })
+
+  it('같은 이름의 정류장은 화면과 음성에서 모두 구분한다', () => {
+    const candidates = ['선릉역에서 350m · 정류장 12345', '잠실역에서 270m · 정류장 12346']
+      .map((stop_hint) => toPoi({ name: '현대아파트', poi_type: 'BUS_STOP', stop_hint }))
+    const speech = confirmSpeech({ candidates }).join(' ')
+    expect(candidates[0].category).toContain('선릉역')
+    expect(speech).toContain('선릉역')
+    expect(speech).toContain('잠실역')
   })
 })

@@ -65,6 +65,10 @@ def _name_core(name: str) -> str:
     return n[:-1] if n.endswith("역") and len(n) > 2 else n
 
 
+def usable_place(p: dict) -> bool:
+    return p["poi_type"] != "BUS_STOP" or "미정차" not in p["name"]
+
+
 def exact_candidates(text: str, kb, kiosk_xy=None, k: int = 5) -> list[dict]:
     """문장에서 지식베이스 표기·별칭과 정확히 같은 구간을 찾아 그 장소들을 돌려준다 (없으면 빈 목록).
 
@@ -83,7 +87,7 @@ def exact_candidates(text: str, kb, kiosk_xy=None, k: int = 5) -> list[dict]:
                 if form not in kb.term_to_pois:
                     continue
                 # 같은 표기를 가진 정류장이 많은 이름(시청, 서울역 …)에서 역이 잘려 나가지 않게 넉넉히 가져온다
-                found = [c for c in kb.search(form, kiosk_xy, k=max(k, 20)) if c.get("jamo_sim", 0) >= 0.999]
+                found = [c for c in kb.search(form, kiosk_xy, k=max(k, 20)) if usable_place(c) and c.get("jamo_sim", 0) >= 0.999]
                 if not found:
                     continue
                 target = form[:-1] if form.endswith("역") and len(form) > 2 else form
@@ -145,7 +149,7 @@ def outside_region(text: str) -> str | None:
 # 사람이라면 "종로 몇 가요?", "어느 터미널이요?" 하고 되물을 상황. 비슷한 후보를 억지로 하나 고르지 않고 질문과 선택지를 돌려준다.
 _FAMILY_RE = re.compile(r"^(.{2,}?)([1-9])가(역)?$")
 _KOREAN_DIGIT = {"일": 1, "이": 2, "삼": 3, "사": 4, "오": 5, "육": 6, "칠": 7, "팔": 8, "구": 9}
-_NUMBER_ANSWER = re.compile(r"^(일|이|삼|사|오|육|칠|팔|구|[1-9])\s*가")
+_NUMBER_ANSWER = re.compile(r"^(일|이|삼|사|오|육|칠|팔|구|[1-9])\s*가\s*(?:요|이요|예요|입니다|까지(?:요)?|로(?:요)?|로\s*가요)?[.!?]*$")
 CATEGORY_WORDS = ("터미널", "공항", "병원", "시장", "공원", "대학교", "백화점", "구청")
 
 
@@ -178,7 +182,7 @@ def ask_stems(kb) -> set:
         stems = set()
         for stem in number_families(kb):
             named = stem in kb.term_to_pois and any(
-                _name_core(c["name"]) == stem for c in kb.search(stem, None, k=5) if c.get("jamo_sim", 0) >= 0.999)
+                _name_core(c["name"]) == stem for c in kb.search(stem, None, k=5) if usable_place(c) and c.get("jamo_sim", 0) >= 0.999)
             if not named:     # '충무로'처럼 그 이름의 역이 따로 있으면 묻지 않는다
                 stems.add(stem)
         kb._ask_stems = stems
@@ -186,7 +190,7 @@ def ask_stems(kb) -> set:
 
 
 def _place(kb, term: str, kiosk_xy):
-    found = [c for c in kb.search(term, kiosk_xy, k=3) if c.get("jamo_sim", 0) >= 0.999]
+    found = [c for c in kb.search(term, kiosk_xy, k=3) if usable_place(c) and c.get("jamo_sim", 0) >= 0.999]
     if not found:
         return None
     found.sort(key=lambda c: (c["poi_type"] != "SUBWAY_STATION", c.get("distance_m") or 0))
@@ -225,6 +229,8 @@ def apply_context(text: str, context) -> str:
     if not m:
         return text
     digit = _KOREAN_DIGIT.get(m.group(1)) or int(m.group(1))
+    if context.get("numbers") and digit not in context["numbers"]:
+        return text
     return f"{context['stem']}{digit}가"
 
 
@@ -253,7 +259,7 @@ def category_question(text: str, kb, kiosk_xy=None, limit: int = 3):
                 continue
             with kb._lock:
                 rows = [dict(r) for r in kb.con.execute("SELECT * FROM transit_poi WHERE name LIKE ?", (f"%{word}%",))]
-            rows = [r for r in rows if is_category_place(r["name"], word)]
+            rows = [r for r in rows if usable_place(r) and is_category_place(r["name"], word)]
             stations = [r for r in rows if r["poi_type"] == "SUBWAY_STATION"]
             rows = stations if len(stations) >= 2 else rows       # 역 이름에 들어 있으면 역만 보여 준다 (터미널, 공항)
             if kiosk_xy:

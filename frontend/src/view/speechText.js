@@ -164,7 +164,7 @@ export const CONFIRM_DEFAULT_QUESTION = '가시려는 곳을 하나 골라 주�
 
 /** CONFIRMING: 후보 목록과 서버의 질문(없으면 화면의 기본 문구) → 읽을 문장 */
 export function confirmSpeech({ candidates = [], question = '' } = {}) {
-  const names = candidates.map((c) => c?.name).filter(Boolean)
+  const names = candidates.map((c) => c?.stopHint ? `${c.name}, ${c.stopHint}` : c?.name).filter(Boolean)
   if (names.length === 0) return ['후보 목적지를 찾지 못했어요.']
   if (names.length === 1) return [`${names[0]}, 맞나요?`, '맞으면 예를 눌러 주세요.']
   const list = `${names.join(', ')}.`

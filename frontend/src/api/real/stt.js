@@ -11,26 +11,10 @@
 //   그 밖의 실패       → Error(서버의 쉬운 문장)  → RESOLVE_OUT_OF_SCOPE_OR_ERROR
 //   녹음이 없음         → { text: 받은 text 또는 '' }  (10초 무발화. 서버를 부르지 않는다)
 //
-// 보정 전 문장 넘기기:
-//   핸들러는 text 만 resolve 로 넘긴다. 서버가 보정(RAG)으로 문장을 바꿨으면 보정 전 문장을 여기 기억해 두고,
-//   resolve.js 가 같은 문장을 보낼 때 raw_text 로 함께 보낸다. 그러면 서버는 보정으로 바뀐 목적지('신릉역' → 선릉역)를
-//   바로 안내하지 않고 한 번 확인한다.
+// 보정 전 문장은 같은 요청의 반환값으로만 전달한다. 다른 세션과 공유하지 않는다.
 
 import { apiFetch, errorMessageOf, KIOSK_ID } from './http.js'
 import { takeRecording } from '../../devices/realRecorder.js'
-
-let lastHeard = null // { text: 보정된 문장, rawText: 보정 전 문장 }
-
-/**
- * 마지막 인식에서 text 와 같은 문장의 보정 전 문장을 꺼낸다 (한 번 꺼내면 지운다).
- * 보정되지 않았거나 다른 문장이면 null.
- */
-export function takeRawTextFor(text) {
-  const heard = lastHeard
-  lastHeard = null
-  if (!heard || !heard.rawText || heard.rawText === heard.text) return null
-  return heard.text === (text ?? '').trim() ? heard.rawText : null
-}
 
 /** 서버가 형식을 알아보도록 MIME 에 맞는 확장자를 붙인다 (MediaRecorder 기본은 webm) */
 function fileNameFor(blob) {
@@ -42,7 +26,6 @@ function fileNameFor(blob) {
 }
 
 export async function stt(input) {
-  lastHeard = null
   const audio = input?.audio ?? (await takeRecording())
   if (!audio || audio.size === 0) return { text: input?.text ?? '' }
 
@@ -56,7 +39,6 @@ export async function stt(input) {
     throw new Error(errorMessageOf(body, 'STT_ERROR'))
   }
   const d = body.data ?? {}
-  lastHeard = { text: (d.corrected_text ?? '').trim(), rawText: (d.raw_text ?? '').trim() }
   return {
     text: d.corrected_text ?? '',
     rawText: d.raw_text ?? '',

@@ -12,6 +12,7 @@
 
 import { useEffect, useEffectEvent } from 'react'
 import { useKiosk } from '../state/KioskContext.jsx'
+import { m5 } from './m5.js'
 import { STATES } from '../state/states.js'
 import { api } from '../api/index.js'
 import { recorder } from '../devices/recorder.js'
@@ -66,6 +67,7 @@ export function useKioskEffects() {
   useEffect(() => {
     // 핸들러가 cleanup 을 돌려주면 그대로 useEffect cleanup 이 된다.
     // 상태를 떠날 때(또는 StrictMode 의 1차 실행 직후) React 가 이 cleanup 을 호출한다.
+    m5?.enter(state.state)
     return runHandler(state.state)
   }, [state.state])
 }

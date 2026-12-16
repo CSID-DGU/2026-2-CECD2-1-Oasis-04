@@ -5,7 +5,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { health } from '../health.js'
 import { stt } from '../stt.js'
-import { resolve, clearResolveContext } from '../resolve.js'
+import { resolve } from '../resolve.js'
 import { getPois } from '../pois.js'
 import { route } from '../route.js'
 import { createQr } from '../qr.js'
@@ -443,7 +443,6 @@ describe('real API: resolve 되묻기 (ask · context)', () => {
   const JONGNO5 = { poi_id: 'SUB_0129_1호선', name: '종로5가', display_name: '종로5가역 (1호선)', poi_type: 'SUBWAY_STATION', x: 127.0, y: 37.57, score: 1 }
   const ASK = { type: 'NUMBER', stem: '종로', unit: '가', numbers: [1, 2, 3, 4, 5, 6], text: '종로 몇 가로 가세요? 1가부터 6가까지 있어요.' }
 
-  beforeEach(() => clearResolveContext())
   afterEach(() => {
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
@@ -456,12 +455,12 @@ describe('real API: resolve 되묻기 (ask · context)', () => {
     expect(r.candidates.map((c) => c.name)).toEqual(['종로3가역', '종로5가역'])
   })
 
-  it("'몇 가' 질문 뒤의 다음 말에는 context 를 붙여 보내고, 한 번 쓰면 지운다", async () => {
+  it("'몇 가' 직후에 받은 짧은 답에만 context를 전달한다", async () => {
     mockFetch(ok({ intent: 'NAVIGATE', need_confirm: true, confirm_text: ASK.text, ask: ASK, destination_candidates: [JONGNO3, JONGNO5] }))
-    await resolve('종로 가려는데요')
+    const { ask } = await resolve('종로 가려는데요')
 
     const second = mockFetch(ok({ intent: 'NAVIGATE', need_confirm: false, confirm_text: null, destination_candidates: [JONGNO3] }))
-    const r = await resolve('삼가요')
+    const r = await resolve('삼가요', { ask })
     expect(sentBody(second).context).toEqual(ASK)
     expect(r).toMatchObject({ status: 'OK', needConfirm: false })
 
@@ -470,12 +469,20 @@ describe('real API: resolve 되묻기 (ask · context)', () => {
     expect(sentBody(third).context).toBeUndefined()
   })
 
+  it('이전 질문이 있어도 새 지명에는 context를 붙이지 않는다', async () => {
+    const next = mockFetch(ok({ intent: 'NAVIGATE', need_confirm: false, destination_candidates: [JONGNO3] }))
+    await resolve('삼가아파트', { ask: ASK })
+    await resolve('노원역 두 번 출구', { ask: ASK })
+    await resolve('삼가요')
+    for (const i of [0, 1, 2]) expect(sentBody(next, i).context).toBeUndefined()
+  })
+
   it('고르기 질문(CHOICE)은 이어 보낼 context 를 남기지 않는다', async () => {
     const choice = { type: 'CHOICE', text: '종로3가역과 종로5가역 중 어디로 가세요?' }
     mockFetch(ok({ intent: 'NAVIGATE', need_confirm: true, confirm_text: choice.text, ask: choice, destination_candidates: [JONGNO3, JONGNO5] }))
-    await resolve('종로')
+    const { ask } = await resolve('종로')
     const next = mockFetch(ok({ intent: 'NAVIGATE', need_confirm: false, confirm_text: null, destination_candidates: [JONGNO3] }))
-    await resolve('종로3가')
+    await resolve('삼가요', { ask })
     expect(sentBody(next).context).toBeUndefined()
   })
 })
@@ -485,7 +492,6 @@ describe('real API: 보정으로 바뀐 목적지 확인 (raw_text, 2026-12-16)'
   const speech = () => new Blob(['x'], { type: 'audio/webm' })
   const CONFIRM = { type: 'CONFIRM', text: '선릉역으로 가시는 게 맞으세요?' }
 
-  beforeEach(() => clearResolveContext())
   afterEach(() => {
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
@@ -493,22 +499,22 @@ describe('real API: 보정으로 바뀐 목적지 확인 (raw_text, 2026-12-16)'
 
   it('보정으로 바뀐 문장을 해석할 때는 보정 전 문장을 raw_text 로 함께 보낸다', async () => {
     mockFetch(ok({ raw_text: '신릉역 가려면', corrected_text: '선릉역 가려면', confidence: 0.9, rag_applied: true }))
-    const { text } = await stt({ audio: speech() })
+    const { text, rawText } = await stt({ audio: speech() })
     const second = mockFetch(ok({ intent: 'NAVIGATE', need_confirm: true, confirm_text: CONFIRM.text, ask: CONFIRM, destination_candidates: [SUBWAY] }))
-    const r = await resolve(text)
+    const r = await resolve(text, { rawText })
     expect(sentBody(second)).toEqual({ text: '선릉역 가려면', kiosk_id: 'KIOSK_JONGNO_01', input_mode: 'VOICE', raw_text: '신릉역 가려면' })
     expect(r).toMatchObject({ status: 'OK', needConfirm: true, confirmText: CONFIRM.text })
   })
 
   it('보정되지 않은 문장에는 raw_text 를 붙이지 않는다', async () => {
     mockFetch(ok({ raw_text: '선릉역 가려면', corrected_text: '선릉역 가려면', confidence: 0.9, rag_applied: false }))
-    const { text } = await stt({ audio: speech() })
+    const { text, rawText } = await stt({ audio: speech() })
     const second = mockFetch(ok({ intent: 'NAVIGATE', need_confirm: false, confirm_text: null, destination_candidates: [SUBWAY] }))
-    await resolve(text)
+    await resolve(text, { rawText })
     expect(sentBody(second).raw_text).toBeUndefined()
   })
 
-  it('한 번 쓰면 지우고, 인식한 문장과 다른 문장에는 붙이지 않는다', async () => {
+  it('원문은 그 요청에 직접 전달할 때만 사용한다', async () => {
     mockFetch(ok({ raw_text: '신릉역 가려면', corrected_text: '선릉역 가려면', confidence: 0.9, rag_applied: true }))
     await stt({ audio: speech() })
     const other = mockFetch(ok({ intent: 'NAVIGATE', need_confirm: false, confirm_text: null, destination_candidates: [SUBWAY] }))
@@ -516,9 +522,9 @@ describe('real API: 보정으로 바뀐 목적지 확인 (raw_text, 2026-12-16)'
     expect(sentBody(other).raw_text).toBeUndefined()
 
     mockFetch(ok({ raw_text: '신릉역 가려면', corrected_text: '선릉역 가려면', confidence: 0.9, rag_applied: true }))
-    const { text } = await stt({ audio: speech() })
+    const { text, rawText } = await stt({ audio: speech() })
     const first = mockFetch(ok({ intent: 'NAVIGATE', need_confirm: true, confirm_text: CONFIRM.text, ask: CONFIRM, destination_candidates: [SUBWAY] }))
-    await resolve(text)
+    await resolve(text, { rawText })
     expect(sentBody(first).raw_text).toBe('신릉역 가려면')
     const again = mockFetch(ok({ intent: 'NAVIGATE', need_confirm: false, confirm_text: null, destination_candidates: [SUBWAY] }))
     await resolve(text)

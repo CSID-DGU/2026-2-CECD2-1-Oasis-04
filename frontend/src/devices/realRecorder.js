@@ -21,6 +21,7 @@
 // StrictMode 대응: start → stop → start 로 불려도 겹치지 않게 start() 가 먼저 stop() 을 부른다.
 // getUserMedia 를 기다리는 사이 stop() 이 불리면, 뒤늦게 열린 마이크는 바로 닫는다 (session 비교).
 
+import { m5 } from '../effects/m5.js'
 import { config } from '../config.js'
 
 /** 브라우저가 지원하는 첫 번째 형식을 쓴다. 서버는 ffmpeg 로 읽으므로 어느 것이든 받는다 */
@@ -34,6 +35,7 @@ const NOISE_MARGIN = 3 // 주변 소음의 몇 배부터 말소리로 볼지
 const VOICE_POLLS_TO_START = 2 // 연속 몇 번 넘어야 말소리로 볼지 (딸깍 소리 무시)
 const DISCARD_AFTER_MS = 15000 // 가져가지 않은 녹음을 지우는 시간
 
+let pendingVoiceEnd = null
 let session = null // 지금 듣고 있는 세션. 없으면 null
 let pendingRecording = null // 끝난 녹음 (Promise<Blob|null>). api.stt 가 가져가면 null
 let discardTimer = null
@@ -199,6 +201,7 @@ function finish(s, { notify, keep }, reason = '') {
   s.callback = null
 
   if (keep) {
+    pendingVoiceEnd = s.speechDetected ? s.lastVoiceAt : null
     pendingRecording = finalizeRecording(s)
     discardTimer = setTimeout(discardPending, DISCARD_AFTER_MS)
   } else {
@@ -255,6 +258,7 @@ function discardPending() {
     discardTimer = null
   }
   pendingRecording = null
+  pendingVoiceEnd = null
 }
 
 function rmsOf(buffer) {
@@ -297,6 +301,7 @@ export function stop() {
 // 방금 끝난 녹음을 한 번만 넘겨준다 (real/stt.js 전용). 없으면 null.
 export function takeRecording() {
   const recording = pendingRecording
+  if (recording) m5?.begin(pendingVoiceEnd)
   discardPending()
   return recording ?? Promise.resolve(null)
 }
