@@ -1,7 +1,7 @@
 """STT 파트 API (명세 v0.1 의 /health, /stt, /resolve + 프론트 연동용 /pois, /location). FastAPI 라우터 + 단독 실행.
 
 대중교통 경로는 경로 서버(server/app.py, 기본 8000번 포트)가 따로 맡는다. 이 서버는 그와 겹치지 않게 8001번을 쓴다.
-단독 실행 (Swagger: http://localhost:8001/docs):
+단독 실행 (API 문서 화면은 STT_DOCS=1 일 때만 http://localhost:8001/docs):
     cd ~/senior-voice && .venv/bin/python stt/api.py
 다른 FastAPI 앱에 붙이려면 이 라우터를 마운트한다 (그 앱의 lifespan 안에서 startup() 을 한 번 호출):
     from stt.api import router, startup
@@ -14,6 +14,9 @@
     STT_MODEL         기본 모델 덮어쓰기
     FRONTEND_DIST     키오스크 화면 빌드 폴더 (기본 ../frontend/dist). 있으면 / 에서 함께 서빙한다
     STT_CORS_ORIGINS  다른 출처에서 부를 때 허용할 주소 (쉼표 구분. 기본: vite 개발 서버 http://localhost:5173)
+    STT_DOCS          1 이면 API 문서 화면(/docs, /openapi.json)을 연다. 인터넷에 열어 둘 때는 끈 채로 둔다 (기본 끔)
+    STT_RATE_LIMIT    한 접속 주소가 1분에 /stt 를 부를 수 있는 횟수 (기본 30, 0 이면 제한 없음).
+                      같은 PC 에서 직접 부르는 요청(평가 스크립트, vite 개발 서버)은 세지 않는다 (stt/serving.py)
 
 음성은 메모리에서만 처리하고 디스크에 저장하지 않는다 (NFR-04).
 """
@@ -43,12 +46,15 @@ from origin import (MAX_ACCURACY_M, MAX_DISTANCE_M, PLACE_NEAR_M, SNAP_M, fixed_
                     place_label, place_of)
 from rag_correct import RagCorrector  # noqa: E402
 from search import TransitKB, place_number  # noqa: E402
+from serving import RateLimit, UploadLimit  # noqa: E402
 
 VERSION = "0.1.0"
 MAX_SECONDS = 30
 MAX_BYTES = 5 * 1024 * 1024
+UPLOAD_SLACK = 64 * 1024    # multipart 경계·kiosk_id 칸 몫. 본문 전체는 MAX_BYTES + 이만큼까지 받는다
 CONFIRM_THRESHOLD = 0.8     # 1순위 점수가 이보다 낮으면 확인 질문
 CONFIRM_MARGIN = 0.1        # 1·2순위 차가 이보다 작으면 확인 질문
+MAX_LIVE_ORIGINS = 256      # POST /location 으로 기억해 두는 키오스크 수 (넘으면 가장 오래된 것부터 잊는다)
 
 EASY = {
     "EMPTY_AUDIO": "소리가 잘 들리지 않았어요. 한 번 더 말씀해 주세요.",
@@ -63,12 +69,13 @@ EASY = {
     "ROUTE_NOT_FOUND": "가는 길을 찾지 못했어요.",
     "UPSTREAM_ERROR": "지금은 길 안내를 받아올 수 없어요. 잠시 후 다시 해 주세요.",
     "VALIDATION_ERROR": "잠시 문제가 생겼어요. 처음 화면으로 돌아갈게요.",
+    "TOO_MANY_REQUESTS": "잠시 쉬었다가 다시 말씀해 주세요.",
     "INTERNAL_ERROR": "잠시 문제가 생겼어요. 처음 화면으로 돌아갈게요.",
 }
 HTTP = {"EMPTY_AUDIO": 400, "AUDIO_TOO_LONG": 413, "UNSUPPORTED_AUDIO": 415, "KIOSK_NOT_FOUND": 404,
         "MODEL_NOT_READY": 503, "NO_CANDIDATE": 200, "OUT_OF_SCOPE": 200, "POI_NOT_FOUND": 404,
         "ROUTE_TOO_CLOSE": 422, "ROUTE_NOT_FOUND": 404, "UPSTREAM_ERROR": 502, "VALIDATION_ERROR": 400,
-        "INTERNAL_ERROR": 500}
+        "TOO_MANY_REQUESTS": 429, "INTERNAL_ERROR": 500}
 
 
 def fail(code: str, message: str, t0: float, easy: Optional[str] = None):
@@ -80,6 +87,11 @@ def fail(code: str, message: str, t0: float, easy: Optional[str] = None):
 
 def ok(data: dict, t0: float):
     return {"success": True, "data": data, "latency_ms": int((time.time() - t0) * 1000)}
+
+
+def fail_body(code: str, message: str) -> dict:
+    """앞단 미들웨어(stt/serving.py)가 엔드포인트를 거치지 않고 돌려줄 실패 본문"""
+    return {"success": False, "error": {"code": code, "message": message, "easy_message": EASY[code]}, "latency_ms": 0}
 
 
 # ---------------------------------------------------------------- state
@@ -168,8 +180,11 @@ def decode_audio(raw: bytes, content_type: str) -> np.ndarray:
             return data
         except Exception:  # noqa: BLE001 — 헤더가 이상하면 ffmpeg 로 재시도
             pass
+    # -protocol_whitelist pipe: 올린 파일이 재생 목록(m3u8 등)이어도 ffmpeg 가 다른 주소·파일을 열지 못하게 한다.
+    # -t: 압축 음성은 작은 파일로도 몇 시간 분량이 될 수 있다. 상한보다 1초 길게만 풀고, 길이 검사(AUDIO_TOO_LONG)에 맡긴다
     proc = subprocess.run(
-        ["ffmpeg", "-loglevel", "error", "-i", "pipe:0", "-ac", "1", "-ar", "16000", "-f", "f32le", "pipe:1"],
+        ["ffmpeg", "-loglevel", "error", "-protocol_whitelist", "pipe", "-i", "pipe:0",
+         "-t", str(MAX_SECONDS + 1), "-ac", "1", "-ar", "16000", "-f", "f32le", "pipe:1"],
         input=raw, capture_output=True, timeout=20)
     if proc.returncode != 0 or not proc.stdout:
         raise ValueError(proc.stderr.decode("utf-8", "ignore")[:200] or "ffmpeg failed")
@@ -303,6 +318,14 @@ def resolve_origin(kiosk_id: str):
             "accuracy_m": None, "nearest": None}, None
 
 
+def remember_origin(kiosk_id: str, origin: dict):
+    """키오스크가 알린 위치를 기억한다. 아무 kiosk_id 로나 부를 수 있으므로 수를 제한한다 (가장 오래된 것부터 잊는다)"""
+    S.live_origin.pop(kiosk_id, None)
+    while len(S.live_origin) >= MAX_LIVE_ORIGINS:
+        S.live_origin.pop(next(iter(S.live_origin)))
+    S.live_origin[kiosk_id] = origin
+
+
 def report_location(kiosk_id: str, x: Optional[float] = None, y: Optional[float] = None,
                     accuracy: Optional[float] = None, poi_id: Optional[str] = None):
     """키오스크가 알린 위치를 반영한다 → (지금부터 쓸 출발지, 고정 위치를 쓰게 된 이유 또는 None, 오류 코드 또는 None).
@@ -315,7 +338,7 @@ def report_location(kiosk_id: str, x: Optional[float] = None, y: Optional[float]
     if poi_id:
         got = pinned(S.kb, poi_id) if S.kb is not None else None
         if got:
-            S.live_origin[kiosk_id] = got
+            remember_origin(kiosk_id, got)
             return got, None, None
         S.live_origin.pop(kiosk_id, None)
         origin, err = resolve_origin(kiosk_id)
@@ -329,7 +352,7 @@ def report_location(kiosk_id: str, x: Optional[float] = None, y: Optional[float]
             got, reason = locate(S.kb, x, y, accuracy, float(c.get("snap_m", SNAP_M)),
                                  float(c.get("max_accuracy_m", MAX_ACCURACY_M)), float(c.get("max_distance_m", MAX_DISTANCE_M)))
             if got:
-                S.live_origin[kiosk_id] = got
+                remember_origin(kiosk_id, got)
                 return got, None, None
     S.live_origin.pop(kiosk_id, None)
     origin, err = resolve_origin(kiosk_id)
@@ -372,7 +395,8 @@ async def stt(audio: UploadFile = File(..., description="audio/webm 또는 audio
     try:
         wave = decode_audio(raw, audio.content_type or "")
     except Exception as e:  # noqa: BLE001
-        return fail("UNSUPPORTED_AUDIO", f"decode failed: {e}", t0)
+        print(f"[stt] 음성을 풀지 못함: {type(e).__name__}: {str(e)[:200]}", flush=True)   # 자세한 내용은 서버 기록에만
+        return fail("UNSUPPORTED_AUDIO", "decode failed", t0)
     duration_ms, wave = preprocess(wave)
     if duration_ms > MAX_SECONDS * 1000:
         return fail("AUDIO_TOO_LONG", f"{duration_ms} ms > {MAX_SECONDS * 1000}", t0)
@@ -556,18 +580,29 @@ async def lifespan(_app: FastAPI):
 
 
 async def on_error(request: Request, exc: Exception):
-    return fail("INTERNAL_ERROR", f"{type(exc).__name__}: {exc}", time.time())
+    # 오류 내용(파일 경로·설정 등)은 응답에 싣지 않는다. uvicorn 이 서버 기록에 전체 내용을 남긴다
+    return fail("INTERNAL_ERROR", "internal error", time.time())
 
 
 def create_app(extra_routers=(), title="Senior Voice STT API",
                description="어르신 음성 → 전사(RAG 보정) → 의도·목적지 후보. 명세 v0.1 의 /stt, /resolve, /health"):
     """앱을 조립한다. 다른 라우터를 함께 띄우려면 extra_routers 로 넘긴다.
     정적 화면 마운트('/')는 모든 경로를 받으므로 반드시 라우터를 다 붙인 뒤 마지막에 한다."""
-    new_app = FastAPI(title=title, version=VERSION, lifespan=lifespan, description=description)
+    # API 문서 화면은 인터넷에 열어 둔 서버에서는 끈다 (어떤 기능이 있는지 다 드러난다). 개발할 때 STT_DOCS=1
+    docs = os.environ.get("STT_DOCS", "") == "1"
+    new_app = FastAPI(title=title, version=VERSION, lifespan=lifespan, description=description,
+                      docs_url="/docs" if docs else None, redoc_url=None, openapi_url="/openapi.json" if docs else None)
     new_app.include_router(router)
     for extra in extra_routers:
         new_app.include_router(extra)
     new_app.add_exception_handler(Exception, on_error)
+
+    # 음성 인식(GPU)을 부르는 /stt 만 막는다. 나중에 붙인 미들웨어가 바깥쪽이라, 아래 CORS 가 이 응답(413·429)에도 헤더를 붙인다
+    stt_path = router.prefix + "/stt"
+    new_app.add_middleware(UploadLimit, paths=[stt_path], max_bytes=MAX_BYTES + UPLOAD_SLACK,
+                           body=fail_body("AUDIO_TOO_LONG", "upload too large"))
+    new_app.add_middleware(RateLimit, paths=[stt_path], limit=int(os.environ.get("STT_RATE_LIMIT", "30")),
+                           body=fail_body("TOO_MANY_REQUESTS", "too many requests"))
 
     # 화면을 다른 주소에서 띄울 때(vite 개발 서버 등)만 필요하다. 같은 출처(아래 정적 서빙, vite proxy)면 쓰이지 않는다
     origins = [o.strip() for o in os.environ.get("STT_CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",")

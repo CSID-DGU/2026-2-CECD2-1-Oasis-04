@@ -41,6 +41,8 @@ print(x['intent'], '| confirm' if x['need_confirm'] else '| direct', '|', x['con
 done
 echo "== /resolve TOUCH =="
 curl -s -X POST "$BASE/resolve" -H "Content-Type: application/json" -d '{"text": "서울대병원", "kiosk_id": "KIOSK_JONGNO_01", "input_mode": "TOUCH"}' | "$PY" -m json.tool --no-ensure-ascii | head -30
-echo "== /docs =="
-curl -s -o /dev/null -w "docs HTTP %{http_code}\n" "$HOST/docs"
-curl -s "$HOST/openapi.json" | "$PY" -c "import sys,json; d=json.load(sys.stdin); print('openapi paths:', list(d['paths']))"
+echo "== /docs (서버를 STT_DOCS=1 로 띄웠을 때만 열린다. 기본은 404) =="
+DOCS=$(curl -s -o /dev/null -w "%{http_code}" "$HOST/docs"); echo "docs HTTP $DOCS"
+if [ "$DOCS" = "200" ]; then
+  curl -s "$HOST/openapi.json" | "$PY" -c "import sys,json; d=json.load(sys.stdin); print('openapi paths:', list(d['paths']))"
+fi
