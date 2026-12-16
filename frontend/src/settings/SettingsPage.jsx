@@ -13,7 +13,7 @@
 // 저장하면 선택을 브라우저에 적고 키오스크 화면을 새로 연다. 연동 여부는 화면을 열 때 한 번 정해지기 때문이다.
 
 import { useEffect, useState } from 'react'
-import { CHOICES, DEMO_BUILD, MOCK_BUILD, REASON_TEXT, decide, probeStt, readChoice, statusText, writeChoice } from './integration.js'
+import { CHOICES, DEMO_BUILD, MOCK_BUILD, REASON_TEXT, decide, deviceText, probeStt, readChoice, statusText, writeChoice } from './integration.js'
 import LocationTab from './LocationTab.jsx'
 import SpeechTab from './SpeechTab.jsx'
 import RouteTab from './RouteTab.jsx'
@@ -58,9 +58,22 @@ function IntegrationTab({ storage, probe, onDone }) {
       <dl className="settings-status">
         <dt>서버 상태</dt>
         <dd className={status && !status.reachable ? 'is-off' : undefined}>{statusText(status)}</dd>
+        {deviceText(status) && (
+          <>
+            <dt>처리 장치</dt>
+            <dd className={status.device !== 'cuda' ? 'is-off' : undefined}>{deviceText(status)}</dd>
+          </>
+        )}
         <dt>띄운 방식</dt>
         <dd>{DEMO_BUILD ? '시연 모드' : MOCK_BUILD ? '연습 모드 (VITE_USE_MOCK=true)' : '실제 모드'}</dd>
       </dl>
+      {status?.warnings?.length > 0 && (
+        <ul className="settings-warnings" role="alert" aria-label="시연 전에 확인할 문제">
+          {status.warnings.map((w) => (
+            <li key={w}>{w}</li>
+          ))}
+        </ul>
+      )}
 
       <fieldset className="settings-choices" disabled={DEMO_BUILD}>
         <legend>연동</legend>

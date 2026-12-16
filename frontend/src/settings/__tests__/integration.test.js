@@ -2,7 +2,18 @@
 // 환경: node
 
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { STORAGE_KEY, decide, getIntegration, initIntegration, probeStt, readChoice, shouldNotify, statusText, writeChoice } from '../integration.js'
+import {
+  STORAGE_KEY,
+  decide,
+  deviceText,
+  getIntegration,
+  initIntegration,
+  probeStt,
+  readChoice,
+  shouldNotify,
+  statusText,
+  writeChoice,
+} from '../integration.js'
 
 /** localStorage 흉내 */
 function fakeStorage(initial = {}) {
@@ -94,8 +105,31 @@ describe('probeStt: 서버에 닿는지', () => {
       success: true,
       data: { stt: { loaded: true, engine: 'finetuned', model: 'whisper-large-v3-turbo + senior-voice-lora' }, knowledge_base: { loaded: true } },
     })
-    expect(await probeStt()).toEqual({ reachable: true, ready: true, engine: 'finetuned', model: 'whisper-large-v3-turbo + senior-voice-lora' })
+    expect(await probeStt()).toEqual({
+      reachable: true,
+      ready: true,
+      engine: 'finetuned',
+      model: 'whisper-large-v3-turbo + senior-voice-lora',
+      device: null,
+      gpu: null,
+      warnings: [],
+    })
     expect(fetchFn.mock.calls[0][0]).toBe('/api/v1/health')
+  })
+  it('서버가 알려 주면 처리 장치와 시연 전 경고도 함께 준다 (2026-12-16)', async () => {
+    respond({
+      success: true,
+      data: {
+        stt: { loaded: true, engine: 'base', model: 'whisper-large-v3-turbo', device: 'cpu', gpu: null },
+        knowledge_base: { loaded: true },
+        warnings: ['GPU 를 쓰지 못해 CPU 로 돌고 있습니다 (인식이 많이 느립니다)', 42],
+      },
+    })
+    expect(await probeStt()).toMatchObject({
+      device: 'cpu',
+      gpu: null,
+      warnings: ['GPU 를 쓰지 못해 CPU 로 돌고 있습니다 (인식이 많이 느립니다)'],
+    })
   })
   it('모델을 아직 올리는 중이면 닿기는 하지만 준비 전이다', async () => {
     respond({ success: true, data: { stt: { loaded: false, engine: 'base', model: '' }, knowledge_base: { loaded: false } } })
@@ -106,7 +140,7 @@ describe('probeStt: 서버에 닿는지', () => {
       throw new TypeError('Failed to fetch')
     })
     vi.stubGlobal('fetch', refuse)
-    expect(await probeStt()).toEqual({ reachable: false, ready: false, engine: null, model: null })
+    expect(await probeStt()).toEqual({ reachable: false, ready: false, engine: null, model: null, device: null, gpu: null, warnings: [] })
     respond({ detail: 'Not Found' })
     expect((await probeStt()).reachable).toBe(false)
   })
@@ -121,6 +155,14 @@ describe('화면에 보일 글', () => {
     )
     expect(statusText({ reachable: true, ready: true, engine: 'base', model: 'whisper-large-v3-turbo' })).toBe('연결됨 · whisper-large-v3-turbo (기본 모델)')
     expect(statusText({ reachable: true, ready: false, engine: null, model: null })).toBe('연결됨 (모델을 올리는 중)')
+  })
+  it('처리 장치 한 줄: 서버가 알려 준 때만 (2026-12-16)', () => {
+    expect(deviceText(null)).toBeNull()
+    expect(deviceText({ reachable: false, device: 'cuda' })).toBeNull()
+    expect(deviceText({ reachable: true, device: null })).toBeNull()
+    expect(deviceText({ reachable: true, device: 'cuda', gpu: 'NVIDIA GeForce RTX 3070 Ti' })).toBe('GPU (NVIDIA GeForce RTX 3070 Ti)')
+    expect(deviceText({ reachable: true, device: 'cuda', gpu: null })).toBe('GPU')
+    expect(deviceText({ reachable: true, device: 'cpu' })).toBe('CPU (인식이 많이 느립니다)')
   })
   it('연동 꺼짐 알림은 실제 모드로 띄웠는데 꺼져 있을 때만 보인다', () => {
     expect(shouldNotify({ linked: false }, { mockBuild: false, demo: false })).toBe(true)

@@ -3,9 +3,12 @@
 - UploadLimit   POST /api/v1/stt 본문을 다 받기 전에 크기로 거른다 (Content-Length 가 크면 바로, 없으면 받는 동안 센다)
 - RateLimit     한 접속 주소가 정해진 시간 안에 너무 자주 부르면 잠시 막는다 (GPU 를 쓰는 /stt 용)
 - client_ip     앞단 프록시(Caddy, cloudflared)를 거쳐 온 요청의 실제 접속 주소
+- wanted_adapter / pick_adapter   쓸 LoRA 어댑터 폴더
+- health_warnings                 /health 에 실을 경고 문장 (시연 전 점검용)
 """
 import collections
 import json
+import os
 import time
 
 LOOPBACK = {"127.0.0.1", "::1", "localhost"}
@@ -126,3 +129,40 @@ class RateLimit:
             del self.hits[ip]
         while len(self.hits) >= self.max_clients:      # 모두 최근이면 가장 먼저 온 주소부터 지운다
             del self.hits[next(iter(self.hits))]
+
+
+def wanted_adapter(env_value, cfg_value) -> str:
+    """쓰려는 LoRA 어댑터 폴더. 기본 모델로 띄우라고 했으면 ''.
+
+    환경변수 STT_ADAPTER 가 있으면 그것을, 없으면 설정 파일의 models.adapter 를 쓴다.
+    STT_ADAPTER 를 'none' 이나 빈 값으로 주면 설정 파일에 적혀 있어도 기본 모델이다."""
+    chosen = cfg_value if env_value is None else env_value
+    chosen = (chosen or "").strip()
+    if chosen.lower() in ("", "none", "base"):
+        return ""
+    return os.path.expanduser(chosen)
+
+
+def pick_adapter(env_value, cfg_value) -> str:
+    """실제로 얹을 어댑터 폴더. 없으면 '' (기본 모델).
+    어댑터 파일은 깃에 없어서 받지 않은 PC도 있으므로, 폴더가 없으면 멈추지 않고 알린 뒤 기본 모델로 뜬다
+    (이때는 /health 의 warnings 에도 남는다)."""
+    path = wanted_adapter(env_value, cfg_value)
+    if path and not os.path.isfile(os.path.join(path, "adapter_config.json")):
+        print(f"[stt] 어댑터를 찾지 못해 기본 모델로 뜹니다: {path}", flush=True)
+        return ""
+    return path
+
+
+def health_warnings(*, loaded: bool, adapter_missing: bool, device: str, ffmpeg: bool) -> list[str]:
+    """시연 전에 알아야 할 문제. 모델을 올리는 중이면 아직 판단하지 않는다."""
+    if not loaded:
+        return []
+    out = []
+    if adapter_missing:
+        out.append("학습한 어댑터를 찾지 못해 기본 모델로 떠 있습니다")
+    if device != "cuda":
+        out.append("GPU 를 쓰지 못해 CPU 로 돌고 있습니다 (인식이 많이 느립니다)")
+    if not ffmpeg:
+        out.append("ffmpeg 가 없어 브라우저 녹음(webm)을 읽지 못합니다")
+    return out

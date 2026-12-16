@@ -196,6 +196,13 @@
   color: var(--color-error);
 }
 
+.settings-warnings {
+  margin: 0 0 20px;
+  padding-left: 1.4em;
+  color: var(--color-error);
+  font-weight: 700;
+}
+
 .settings-actions {
   display: flex;
   flex-wrap: wrap;

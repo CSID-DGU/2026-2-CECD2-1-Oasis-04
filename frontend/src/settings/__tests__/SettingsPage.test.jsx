@@ -51,6 +51,21 @@ describe('설정 페이지: 서버 연동 탭', () => {
     expect(text()).toContain('연동이 켜집니다 (자동: 서버가 응답해서 켰습니다)')
   })
 
+  it('서버가 알려 준 처리 장치를 보이고, 경고가 없으면 경고 목록은 없다 (2026-12-16)', async () => {
+    await open({ status: { ...TRAINED, device: 'cuda', gpu: 'NVIDIA GeForce RTX 3070 Ti', warnings: [] } })
+    expect(text()).toContain('처리 장치')
+    expect(text()).toContain('GPU (NVIDIA GeForce RTX 3070 Ti)')
+    expect(container.querySelector('.settings-warnings')).toBeNull()
+  })
+
+  it('서버가 경고를 보내면 (CPU 로 돎, 어댑터 없음) 눈에 띄게 보인다 (2026-12-16)', async () => {
+    const warnings = ['학습한 어댑터를 찾지 못해 기본 모델로 떠 있습니다', 'GPU 를 쓰지 못해 CPU 로 돌고 있습니다 (인식이 많이 느립니다)']
+    await open({ status: { ...TRAINED, engine: 'base', device: 'cpu', gpu: null, warnings } })
+    expect(text()).toContain('CPU (인식이 많이 느립니다)')
+    const items = [...container.querySelectorAll('.settings-warnings li')].map((li) => li.textContent)
+    expect(items).toEqual(warnings)
+  })
+
   it('서버가 없으면 자동은 꺼진다고 알린다', async () => {
     await open({ status: MISSING })
     expect(text()).toContain('서버가 응답하지 않습니다')

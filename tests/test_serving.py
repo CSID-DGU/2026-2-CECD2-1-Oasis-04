@@ -1,10 +1,11 @@
-"""stt/serving.py 테스트: 업로드 크기 제한, 요청 수 제한, 접속 주소 (모델 없이 돈다)."""
+"""stt/serving.py 테스트: 업로드 크기 제한, 요청 수 제한, 접속 주소, 어댑터 고르기, 시연 전 경고 (모델 없이 돈다)."""
 import asyncio
+import os
 
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
-from serving import RateLimit, UploadLimit, client_ip
+from serving import RateLimit, UploadLimit, client_ip, health_warnings, pick_adapter, wanted_adapter
 
 TOO_BIG = {"success": False, "error": {"code": "AUDIO_TOO_LONG"}}
 TOO_MANY = {"success": False, "error": {"code": "TOO_MANY_REQUESTS"}}
@@ -122,3 +123,28 @@ def test_client_ip_trusts_forwarded_header_only_from_this_pc():
     assert client_ip({"client": ("127.0.0.1", 1), "headers": fwd}) == "203.0.113.7"      # 프록시가 덧붙인 맨 뒤 값
     assert client_ip({"client": ("198.51.100.2", 1), "headers": fwd}) == "198.51.100.2"  # 밖에서 온 헤더는 믿지 않는다
     assert client_ip({"headers": []}) == "unknown"
+
+
+# ------------------------------------------------------------------ 어댑터·경고
+def test_wanted_adapter():
+    assert wanted_adapter(None, "~/adapters/a") == os.path.expanduser("~/adapters/a")
+    assert wanted_adapter("~/adapters/b", "~/adapters/a") == os.path.expanduser("~/adapters/b")
+    assert wanted_adapter("none", "~/adapters/a") == ""
+    assert wanted_adapter("", "~/adapters/a") == ""
+    assert wanted_adapter(None, None) == ""
+
+
+def test_pick_adapter_falls_back_when_folder_is_missing(tmp_path):
+    assert pick_adapter(None, str(tmp_path / "missing")) == ""
+    good = tmp_path / "lora"
+    good.mkdir()
+    (good / "adapter_config.json").write_text("{}", encoding="utf-8")
+    assert pick_adapter(None, str(good)) == str(good)
+
+
+def test_health_warnings():
+    assert health_warnings(loaded=False, adapter_missing=True, device="cpu", ffmpeg=False) == []   # 아직 올리는 중
+    assert health_warnings(loaded=True, adapter_missing=False, device="cuda", ffmpeg=True) == []
+    got = health_warnings(loaded=True, adapter_missing=True, device="cpu", ffmpeg=False)
+    assert len(got) == 3
+    assert "어댑터" in got[0] and "CPU" in got[1] and "ffmpeg" in got[2]

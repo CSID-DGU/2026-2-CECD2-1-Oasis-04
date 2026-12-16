@@ -23,6 +23,7 @@
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -46,7 +47,7 @@ from origin import (MAX_ACCURACY_M, MAX_DISTANCE_M, PLACE_NEAR_M, SNAP_M, fixed_
                     place_label, place_of)
 from rag_correct import RagCorrector  # noqa: E402
 from search import TransitKB, place_number  # noqa: E402
-from serving import RateLimit, UploadLimit  # noqa: E402
+from serving import RateLimit, UploadLimit, health_warnings, pick_adapter, wanted_adapter  # noqa: E402
 
 VERSION = "0.1.0"
 MAX_SECONDS = 30
@@ -101,6 +102,10 @@ class State:
     rc: Optional[RagCorrector] = None
     model_name: str = ""
     engine: str = "base"
+    device: str = ""
+    gpu: Optional[str] = None
+    adapter_missing: bool = False   # 설정에 어댑터가 적혀 있는데 폴더가 없어 기본 모델로 떴다
+    ffmpeg: bool = False
     kiosks: dict = {}
     location_cfg: dict = {}
     live_origin: dict = {}      # kiosk_id → 키오스크가 POST /location 으로 알린 현재 위치 (서버를 다시 띄우면 비워진다)
@@ -109,24 +114,6 @@ class State:
 
 
 S = State()
-
-
-def pick_adapter(env_value: Optional[str], cfg_value: Optional[str]) -> str:
-    """쓸 LoRA 어댑터 폴더를 정한다. 없으면 '' (기본 모델).
-
-    환경변수 STT_ADAPTER 가 있으면 그것을, 없으면 설정 파일의 models.adapter 를 쓴다.
-    STT_ADAPTER 를 'none' 이나 빈 값으로 주면 설정 파일에 적혀 있어도 기본 모델로 뜬다.
-    어댑터 파일은 깃에 없어서 받지 않은 PC도 있으므로, 폴더가 없으면 멈추지 않고 알린 뒤 기본 모델로 뜬다.
-    """
-    chosen = cfg_value if env_value is None else env_value
-    chosen = (chosen or "").strip()
-    if chosen.lower() in ("", "none", "base"):
-        return ""
-    path = os.path.expanduser(chosen)
-    if not os.path.isfile(os.path.join(path, "adapter_config.json")):
-        print(f"[stt] 어댑터를 찾지 못해 기본 모델로 뜹니다: {path}", flush=True)
-        return ""
-    return path
 
 
 def startup():
@@ -147,8 +134,12 @@ def startup():
     # 설정 파일의 어댑터는 설정 파일의 기본 모델에 맞춘 것이라, STT_MODEL 로 다른 모델을 고르면 쓰지 않는다
     cfg_adapter = S.cfg["models"].get("adapter") if model_id == S.cfg["models"]["finetune_base"] else None
     adapter = pick_adapter(os.environ.get("STT_ADAPTER"), cfg_adapter)
+    S.adapter_missing = bool(wanted_adapter(os.environ.get("STT_ADAPTER"), cfg_adapter)) and not adapter
     device = "cuda" if torch.cuda.is_available() else "cpu"
     dtype = torch.float16 if device == "cuda" else torch.float32
+    S.device = device
+    S.gpu = torch.cuda.get_device_name(0) if device == "cuda" else None
+    S.ffmpeg = shutil.which("ffmpeg") is not None
     processor = WhisperProcessor.from_pretrained(model_id)
     model = WhisperForConditionalGeneration.from_pretrained(model_id, dtype=dtype)
     S.engine = "base"
@@ -161,6 +152,8 @@ def startup():
     S.model_name = model_id.split("/")[-1] + (f" + {os.path.basename(adapter.rstrip('/'))}" if adapter else "")
     print(f"[stt] model: {S.model_name} ({S.engine}, {device})", flush=True)
     S.loaded = True
+    for w in health_warnings(loaded=True, adapter_missing=S.adapter_missing, device=S.device, ffmpeg=S.ffmpeg):
+        print(f"[stt] 경고: {w}", flush=True)     # 시연 전에 눈에 띄게. 설정 페이지(#settings)와 /health 에도 나온다
     # 워밍업 (첫 요청 지연 제거)
     S.rc.transcribe(np.zeros(16000, dtype=np.float32))
     S.kb.search("서울역", None, k=1)
@@ -369,10 +362,13 @@ def health():
     data = {
         "status": "ok" if S.loaded else "degraded",
         "version": VERSION,
-        "stt": {"loaded": S.loaded, "engine": S.engine, "model": S.model_name},
+        "stt": {"loaded": S.loaded, "engine": S.engine, "model": S.model_name, "device": S.device, "gpu": S.gpu},
+        "audio": {"ffmpeg": S.ffmpeg},
         "knowledge_base": {"loaded": S.kb is not None, "poi_count": S.kb_meta.get("pois", 0),
                            "base_date": S.kb_meta.get("built_at", "")},
         "route": getattr(S, "route_info", None),  # 이 라우터를 경로 안내와 함께 띄운 앱이 채운다. 단독 실행이면 null
+        # 시연 전에 알아야 할 문제 (학습 모델이 아님, CPU 로 돎, ffmpeg 없음). 없으면 빈 목록
+        "warnings": health_warnings(loaded=S.loaded, adapter_missing=S.adapter_missing, device=S.device, ffmpeg=S.ffmpeg),
     }
     return ok(data, t0)
 

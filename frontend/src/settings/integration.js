@@ -43,6 +43,13 @@ export function statusText(status) {
   return `${status.ready ? '연결됨' : '연결됨 (모델을 올리는 중)'}${model}`
 }
 
+/** probeStt 결과 → "처리 장치" 한 줄. 서버가 장치를 알려 주지 않았으면(모델을 올리는 중, 예전 서버) null */
+export function deviceText(status) {
+  if (!status?.reachable || !status.device) return null
+  if (status.device === 'cuda') return status.gpu ? `GPU (${status.gpu})` : 'GPU'
+  return 'CPU (인식이 많이 느립니다)'
+}
+
 /** 화면 구석의 "연동 꺼짐" 알림을 보여야 하는가: 실제 모드로 띄웠는데 연동이 꺼져 있을 때만 (IntegrationNotice.jsx) */
 export function shouldNotify({ linked }, { mockBuild = MOCK_BUILD, demo = DEMO_BUILD } = {}) {
   return !linked && !mockBuild && !demo
@@ -91,25 +98,33 @@ export function writeChoice(choice, storage = defaultStorage()) {
   }
 }
 
+const UNREACHABLE = Object.freeze({ reachable: false, ready: false, engine: null, model: null, device: null, gpu: null, warnings: [] })
+
 /**
  * STT 서버에 닿는지 한 번 물어본다 (GET /api/v1/health). 실패해도 throw 하지 않는다.
- * @returns {Promise<{ reachable: boolean, ready: boolean, engine: string|null, model: string|null }>}
- *   ready  음성 모델과 장소 지식베이스가 모두 올라왔는가
- *   engine 'finetuned'(학습한 모델) | 'base'(기본 모델)
+ * @returns {Promise<{ reachable: boolean, ready: boolean, engine: string|null, model: string|null,
+ *   device: string|null, gpu: string|null, warnings: string[] }>}
+ *   ready    음성 모델과 장소 지식베이스가 모두 올라왔는가
+ *   engine   'finetuned'(학습한 모델) | 'base'(기본 모델)
+ *   device   'cuda' | 'cpu' (서버가 모델을 올린 장치)
+ *   warnings 시연 전에 알아야 할 문제 (학습한 어댑터를 못 찾음, CPU 로 돎, ffmpeg 없음). 서버가 쓴 문장 그대로
  */
 export async function probeStt({ timeoutMs = PROBE_TIMEOUT_MS } = {}) {
   try {
     const body = await apiFetch('/health', { timeoutMs })
-    if (!body?.success) return { reachable: false, ready: false, engine: null, model: null }
+    if (!body?.success) return { ...UNREACHABLE, warnings: [] }
     const d = body.data ?? {}
     return {
       reachable: true,
       ready: Boolean(d.stt?.loaded && d.knowledge_base?.loaded),
       engine: d.stt?.engine ?? null,
       model: d.stt?.model ?? null,
+      device: d.stt?.device || null,
+      gpu: d.stt?.gpu || null,
+      warnings: Array.isArray(d.warnings) ? d.warnings.filter((w) => typeof w === 'string') : [],
     }
   } catch {
-    return { reachable: false, ready: false, engine: null, model: null }
+    return { ...UNREACHABLE, warnings: [] }
   }
 }
 
