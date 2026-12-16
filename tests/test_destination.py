@@ -1,6 +1,19 @@
 """목적지 정확 일치 찾기 테스트 (tests/fixtures 로 만든 작은 지식베이스, 모델 없이 돈다)."""
-from destination import exact_candidates, outside_region
+from destination import exact_candidates, heard_as_is, outside_region
 from search import TransitKB
+
+
+def test_heard_as_is_tells_corrected_destinations_apart():
+    # 1차 인식에 이미 있던 이름 → 보정으로 생긴 목적지가 아니다 ('역' 유무, 띄어쓰기, 한글 숫자, 통칭은 같은 말)
+    assert heard_as_is("선릉역 가려면", "선릉역")
+    assert heard_as_is("선릉 가려면 어떻게 가", "선릉역")
+    assert heard_as_is("선릉 역 가려면", "선릉")
+    assert heard_as_is("종로 삼가 가려고요", "종로3가")
+    assert heard_as_is("고터 가요", "고터")
+    # 보정이 다른 이름으로 바꿨다 → /resolve 가 바로 안내하지 않고 확인한다
+    assert not heard_as_is("신릉역 가려면", "선릉역")
+    assert not heard_as_is("설렘역 가려면", "선릉")
+    assert heard_as_is("아무 말", "")          # 표기가 없으면 판단하지 않는다
 
 
 def names(cands):

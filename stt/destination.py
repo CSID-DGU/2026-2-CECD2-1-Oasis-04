@@ -114,6 +114,23 @@ def exact_candidates(text: str, kb, kiosk_xy=None, k: int = 5) -> list[dict]:
     return []
 
 
+def _sentence_norm(text: str) -> str:
+    """문장 비교용 표준형: 단어마다 이름 정규화(한글 숫자 '삼가' → '3가')를 한 뒤 공백 없이 잇는다"""
+    return "".join(normalize_name(w) for w in (text or "").split())
+
+
+def heard_as_is(raw_text: str, matched: str) -> bool:
+    """목적지 표기(matched)가 /stt 의 1차 인식(raw_text)에 이미 들어 있었는가.
+
+    음성 보정(rag_correct)이 들은 말을 다른 이름으로 바꿔 생긴 목적지면 False 다. 보정은 소리가 가장 비슷한
+    이름을 고를 뿐이라 틀릴 수 있으므로('신릉역' → 선릉역, 실제로는 신림역), /resolve 는 이때 바로 안내하지 않고
+    한 번 확인한다. '역' 유무, 띄어쓰기, 한글 숫자 차이('종로 삼가' ↔ '종로3가')는 같은 말로 본다."""
+    core = normalize_name(matched or "")
+    if core.endswith("역") and len(core) > 2:
+        core = core[:-1]
+    return not core or core in _sentence_norm(raw_text)
+
+
 def outside_region(text: str) -> str | None:
     """서울 밖 지역 이름으로 시작하는 단어가 있으면 그 지역 이름 ('대전시청' → '대전')"""
     for w in text.split():

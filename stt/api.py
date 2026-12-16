@@ -35,7 +35,7 @@ from pydantic import BaseModel, Field
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "kb"))
-from destination import (apply_context, category_question, choice_text, exact_candidates,  # noqa: E402
+from destination import (apply_context, category_question, choice_text, exact_candidates, heard_as_is,  # noqa: E402
                          number_families, number_question, outside_place, outside_region)
 from intent import classify, confirm_text  # noqa: E402
 from normalize import normalize_name  # noqa: E402
@@ -240,6 +240,8 @@ class ResolveRequest(BaseModel):
     kiosk_id: str
     input_mode: str = Field("VOICE", description="VOICE / TOUCH")
     entities: Optional[list[Entity]] = Field(None, description="/stt 응답의 entities 를 그대로 넘기면 재검색을 줄인다")
+    # 보정 전 문장. 음성 보정이 들은 말을 다른 이름으로 바꿔 생긴 목적지면 바로 안내하지 않고 한 번 확인한다
+    raw_text: Optional[str] = Field(None, description="/stt 의 raw_text (corrected_text 와 다를 때만 넘기면 된다)")
     # 직전 응답의 ask 를 그대로 돌려보낸다. '종로 몇 가로 가세요?' 뒤의 '삼가요' 같은 짧은 답을 잇는 데 쓴다
     context: Optional[dict] = Field(None, description="직전 /resolve 응답의 ask (되묻기에 대한 짧은 답을 이을 때)")
 
@@ -468,6 +470,13 @@ def resolve(req: ResolveRequest):
 
     top = groups[0]
     need = top["score"] < CONFIRM_THRESHOLD or (len(groups) > 1 and top["score"] - groups[1]["score"] < CONFIRM_MARGIN)
+    # 음성 보정이 들은 말을 다른 이름으로 바꿔 생긴 목적지('신릉역' → 선릉역)는 이름이 정확히 맞아도 바로 안내하지 않고
+    # "선릉역으로 가시는 게 맞으세요?" 하고 한 번 묻는다. 보정은 소리가 비슷한 이름을 고를 뿐이라 틀릴 수 있다.
+    # 되묻기에 대한 짧은 답을 이어 붙인 경우(context)는 문장이 바뀌었으므로 보지 않는다
+    if (req.raw_text and req.input_mode != "TOUCH" and text == req.text.strip()
+            and S.cfg.get("rag", {}).get("confirm_corrected", True)
+            and not heard_as_is(req.raw_text, top.get("matched") or top["name"])):
+        need = True
     out = [to_candidate(c) for c in groups]
     names = [confirm_name(c["display_name"]) for c in out]
     several = need and len(out) > 1

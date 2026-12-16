@@ -66,6 +66,7 @@ rag:                                   # 교통 고유명사 보정 (kb/ + stt/r
   max_extra_edits: 1                   # 재디코딩 결과가 장소 구간 밖에서 이보다 많이 바뀌면 거부
   skip_if_confidence_above: 1.0        # 1차 신뢰도 기준 생략은 끔. Whisper 는 '선능력'을 0.95 신뢰도로 확신하므로 쓸모없음
   prompt_max_names: 10                 # Whisper 프롬프트에 넣을 후보 이름 수
+  confirm_corrected: true              # 보정이 들은 말을 다른 이름으로 바꿔 생긴 목적지는 바로 안내하지 않고 한 번 확인한다 (/resolve)
   kiosks:                              # 키오스크 위치 (서버 kiosk 테이블과 맞출 것). x=경도, y=위도
                                        # place_type: 키오스크가 놓인 곳의 종류. 첫 화면 역명판 띠에 그 역(정류장)이 나온다
     KIOSK_JONGNO_01: {name: 종로3가역 키오스크, x: 126.9918, y: 37.5704, place_type: SUBWAY_STATION}

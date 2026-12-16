@@ -17,6 +17,7 @@
 import { apiFetch, KIOSK_ID } from './http.js'
 import { ApiError } from '../apiError.js'
 import { toPoi } from './poi.js'
+import { takeRawTextFor } from './stt.js'
 
 // 되묻기 이어가기: 서버가 "종로 몇 가로 가세요?" 처럼 물으면(ask.type === 'NUMBER') 그 ask 를 기억해 두었다가
 // 다음 호출에 context 로 돌려보낸다. 그러면 "삼가요" 같은 짧은 답을 서버가 '종로3가' 로 이어서 해석한다.
@@ -26,13 +27,17 @@ let pendingAsk = null
 /** 기억해 둔 되묻기를 지운다 (테스트와 처음 화면 복귀용) */
 export function clearResolveContext() {
   pendingAsk = null
+  takeRawTextFor(null)
 }
 
 export async function resolve(text) {
   const query = (text ?? '').trim()
+  // 음성 보정으로 바뀐 문장이면 보정 전 문장을 함께 보낸다 → 서버가 바뀐 목적지를 한 번 확인한다 (stt.js)
+  const rawText = takeRawTextFor(query)
   if (query === '') return { status: 'NOT_UNDERSTOOD' }
 
   const json = { text: query, kiosk_id: KIOSK_ID, input_mode: 'VOICE' }
+  if (rawText) json.raw_text = rawText
   if (pendingAsk) json.context = pendingAsk
   pendingAsk = null
   const body = await apiFetch('/resolve', { method: 'POST', json })

@@ -479,3 +479,59 @@ describe('real API: resolve 되묻기 (ask · context)', () => {
     expect(sentBody(next).context).toBeUndefined()
   })
 })
+
+describe('real API: 보정으로 바뀐 목적지 확인 (raw_text, 2026-12-16)', () => {
+  const sentBody = (fetchFn, i = 0) => JSON.parse(fetchFn.mock.calls[i][1].body)
+  const speech = () => new Blob(['x'], { type: 'audio/webm' })
+  const CONFIRM = { type: 'CONFIRM', text: '선릉역으로 가시는 게 맞으세요?' }
+
+  beforeEach(() => clearResolveContext())
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it('보정으로 바뀐 문장을 해석할 때는 보정 전 문장을 raw_text 로 함께 보낸다', async () => {
+    mockFetch(ok({ raw_text: '신릉역 가려면', corrected_text: '선릉역 가려면', confidence: 0.9, rag_applied: true }))
+    const { text } = await stt({ audio: speech() })
+    const second = mockFetch(ok({ intent: 'NAVIGATE', need_confirm: true, confirm_text: CONFIRM.text, ask: CONFIRM, destination_candidates: [SUBWAY] }))
+    const r = await resolve(text)
+    expect(sentBody(second)).toEqual({ text: '선릉역 가려면', kiosk_id: 'KIOSK_JONGNO_01', input_mode: 'VOICE', raw_text: '신릉역 가려면' })
+    expect(r).toMatchObject({ status: 'OK', needConfirm: true, confirmText: CONFIRM.text })
+  })
+
+  it('보정되지 않은 문장에는 raw_text 를 붙이지 않는다', async () => {
+    mockFetch(ok({ raw_text: '선릉역 가려면', corrected_text: '선릉역 가려면', confidence: 0.9, rag_applied: false }))
+    const { text } = await stt({ audio: speech() })
+    const second = mockFetch(ok({ intent: 'NAVIGATE', need_confirm: false, confirm_text: null, destination_candidates: [SUBWAY] }))
+    await resolve(text)
+    expect(sentBody(second).raw_text).toBeUndefined()
+  })
+
+  it('한 번 쓰면 지우고, 인식한 문장과 다른 문장에는 붙이지 않는다', async () => {
+    mockFetch(ok({ raw_text: '신릉역 가려면', corrected_text: '선릉역 가려면', confidence: 0.9, rag_applied: true }))
+    await stt({ audio: speech() })
+    const other = mockFetch(ok({ intent: 'NAVIGATE', need_confirm: false, confirm_text: null, destination_candidates: [SUBWAY] }))
+    await resolve('선릉역')
+    expect(sentBody(other).raw_text).toBeUndefined()
+
+    mockFetch(ok({ raw_text: '신릉역 가려면', corrected_text: '선릉역 가려면', confidence: 0.9, rag_applied: true }))
+    const { text } = await stt({ audio: speech() })
+    const first = mockFetch(ok({ intent: 'NAVIGATE', need_confirm: true, confirm_text: CONFIRM.text, ask: CONFIRM, destination_candidates: [SUBWAY] }))
+    await resolve(text)
+    expect(sentBody(first).raw_text).toBe('신릉역 가려면')
+    const again = mockFetch(ok({ intent: 'NAVIGATE', need_confirm: false, confirm_text: null, destination_candidates: [SUBWAY] }))
+    await resolve(text)
+    expect(sentBody(again).raw_text).toBeUndefined()
+  })
+
+  it('인식에 실패했거나 녹음이 없었으면 전에 들은 문장을 쓰지 않는다', async () => {
+    mockFetch(ok({ raw_text: '신릉역 가려면', corrected_text: '선릉역 가려면', confidence: 0.9, rag_applied: true }))
+    await stt({ audio: speech() })
+    mockFetch(fail('EMPTY_AUDIO', '소리가 잘 들리지 않았어요.'), 400)
+    await stt({ audio: speech() })
+    const next = mockFetch(ok({ intent: 'NAVIGATE', need_confirm: false, confirm_text: null, destination_candidates: [SUBWAY] }))
+    await resolve('선릉역 가려면')
+    expect(sentBody(next).raw_text).toBeUndefined()
+  })
+})
